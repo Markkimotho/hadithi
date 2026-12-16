@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { play, walkthroughs } from "../walkthroughs.js";
 import AxeBuilder from "@axe-core/playwright";
 
 import { enter, save, world as state, walk, settle, perform, shot } from "./helpers.js";
@@ -242,4 +243,20 @@ test("the courtyard weaver walks across the view with different stride frames", 
       { intervals: [40, 60, 80] },
     )
     .toBe(true);
+});
+
+test("turning at the window keeps companions clear of the player and the song", async ({ page }) => {
+  const run = walkthroughs.find((w) => w.episode === "orchestra" && w.expect.ending === "home");
+  const rehearsal = play({ ...run, steps: run.steps.slice(0, run.steps.indexOf("ready")) });
+  await page.addInitScript((data) => localStorage.setItem("hadithi.v1.save.orchestra", JSON.stringify(data)), rehearsal.save());
+  await enter(page, "orchestra", { clear: false });
+  await perform(page, { id: "ready" }, "orchestra");
+  await settle(page);
+  const before = await state(page);
+  expect(before.actors.map((actor) => actor.kind)).toEqual(["dog", "cat", "rooster"]);
+  await page.evaluate(() => window.__hadithi.face(11.5, 12.5));
+  await page.waitForTimeout(650);
+  expect(moved(before, await state(page))).toBeLessThan(0.01);
+  await perform(page, { id: "song" }, "orchestra");
+  await expect(page.locator(".world-stage")).toHaveAttribute("data-scene", "hearth");
 });

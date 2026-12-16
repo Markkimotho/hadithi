@@ -184,6 +184,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     const spawn = spawnFor(layout, from);
     w.phys = createPhysics(w.planck, layout, spawn);
     w.remainder = 0;
+    w.faceTo = null;
     w.angle = ["sky", "heart"].includes(w.tale) ? -Math.PI / 2 : facingFrom(layout, spawn);
     if (w.tale === "wisdom" && w.current.ground === "courtyard" && !from) w.angle = Math.atan2(5 - spawn[1], 12 - spawn[0]);
     w.statics = w.level.things.map((t) => ({ ...t, sprite: w.art.sprites.get(spriteKey(t.kind, t.tint)) })).filter((t) => t.sprite);
@@ -214,13 +215,22 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     const at = w.phys.player.getPosition();
     for (const kind of want) {
       if (w.followers.some((f) => f.kind === kind)) continue;
-      // Spawn on a free neighbouring tile, behind the player if possible.
+      // Leave the approaches to interactions clear, even when the initial
+      // camera points along a wall instead of toward the nearest target.
+      const approaches = new Set();
+      for (const { at: goal } of w.layout.spots) {
+        const path = findPath(w.layout, w.phys.tile(), goal, w.grid.blocked);
+        for (const cell of path?.slice(1, 4) ?? []) approaches.add(cell.join(","));
+      }
       const choices = [];
       for (let y = -3; y <= 3; y++)
         for (let x = -3; x <= 3; x++) {
           const cell = [Math.floor(at.x) + x, Math.floor(at.y) + y];
           if (walkable(w.layout, ...cell, w.grid.blocked))
-            choices.push({ cell, cost: Math.hypot(x, y) + 0.35 * (x * Math.cos(w.angle) + y * Math.sin(w.angle)) });
+            choices.push({
+              cell,
+              cost: Math.hypot(x, y) + 0.35 * (x * Math.cos(w.angle) + y * Math.sin(w.angle)) + (approaches.has(cell.join(",")) ? 5 : 0),
+            });
         }
       for (const { cell } of choices.sort((a, b) => a.cost - b.cost)) {
         if (!findPath(w.layout, w.phys.tile(), cell, w.grid.blocked)) continue;
@@ -658,12 +668,15 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     const lastPoint = w.trail[0];
     if (!lastPoint || Math.hypot(head.x - lastPoint.x, head.y - lastPoint.y) > 0.1) w.trail.unshift({ x: head.x, y: head.y });
     w.trail.length = Math.min(w.trail.length, 240);
-    const back = { x: -Math.cos(w.angle), y: -Math.sin(w.angle) };
+    // A turn in place must never send the whole party through the
+    // player. Wait at the spawn until there is actual trail to follow.
     w.followers.forEach((f, i) => {
-      let goal = w.trail[Math.min(w.trail.length - 1, (i + 1) * 9)] ?? head;
-      if (Math.hypot(goal.x - head.x, goal.y - head.y) < 0.75 * (i + 1))
-        goal = { x: head.x + back.x * 0.85 * (i + 1) + (i % 2 ? 0.25 : -0.25), y: head.y + back.y * 0.85 * (i + 1) };
-      if (!walkable(w.layout, Math.floor(goal.x), Math.floor(goal.y), w.grid.blocked)) goal = w.trail[Math.min(w.trail.length - 1, (i + 1) * 9)];
+      const goal = w.trail[(i + 1) * 9];
+      if (!goal || Math.hypot(goal.x - head.x, goal.y - head.y) < 0.7) {
+        f.body.setLinearVelocity({ x: 0, y: 0 });
+        f.route = null;
+        return;
+      }
       follow(w.grid, f, goal, dt);
     });
   }
