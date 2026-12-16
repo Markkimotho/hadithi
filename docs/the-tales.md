@@ -12,6 +12,22 @@ Anansi is carrying the world's wisdom into the forest in a great clay pot. You a
 - Length: 15 to 25 minutes
 - Content notes: family conflict, storms, falls. No graphic violence.
 
+## The Monkey and the Shark
+
+*Swahili, Zanzibar. An ocean adventure.*
+
+You are Keema, a monkey with a fruit tree hanging over the sea. Every morning you feed Papa, a shark who comes to visit. Today he wants to take you home for breakfast. A blue cord tied behind his fin is your first hint that something is wrong.
+
+Allow 10 to 15 minutes. The story involves betrayal, illness and danger at sea.
+
+## When Water Came to Visit
+
+*Southern Nigeria. An origin tale.*
+
+You are Moon. Sun has promised to host his friend Water and everyone in the river. As the first guests arrive, you can follow the old flood line, learn the visitors’ signal or put your faith in the roof.
+
+Allow 10 to 15 minutes. A flood threatens a home. Everyone can reach safety.
+
 ## The Palace Beneath the Tide
 
 *Japan, the Tango coast. A time-slip mystery.*

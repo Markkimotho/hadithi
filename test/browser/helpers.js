@@ -27,7 +27,7 @@ export async function enter(page, id = "wisdom", { echoes = [], motion = false, 
     },
     [id, echoes, { motion, trials }, clear],
   );
-  await page.goto(url(id));
+  await page.goto(url(id, `&tale=${id}`));
   await page.locator(`[data-start="${id}"]`).click();
   await expect(page.locator('.world-stage[data-ready="true"]')).toBeVisible();
 }

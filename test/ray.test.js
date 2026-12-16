@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseLayout } from "../site/world/layout.js";
-import { layoutsFor } from "../site/world/layouts/index.js";
+import { layoutsFor, talesWithLayouts } from "../site/world/layouts/index.js";
 import {
   camera,
   castRay,
@@ -153,7 +153,7 @@ test("a level: walls from the ground plan and from buildings, things on their ce
 });
 
 test("every map of every tale builds a level whose spawn stands in open air", () => {
-  for (const tale of ["wisdom", "tide", "orchestra", "olives"])
+  for (const tale of talesWithLayouts())
     for (const [id, layout] of Object.entries(layoutsFor(tale))) {
       const level = buildLevel(layout);
       for (const [from, [x, y]] of Object.entries(layout.spawn)) assert.ok(!level.solid(x, y), `${tale}/${id}: spawn ${from} is inside a wall`);
@@ -263,12 +263,12 @@ test("people stand about 1.7 m, children smaller, animals smaller still", () => 
   assert.ok(Math.abs(tall("merchant") - 1.72) < 0.05);
   assert.ok(tall("child") < tall("merchant") * 0.75);
   assert.ok(tall("streetcat") < 0.6);
-  for (const kind of Object.keys(PEOPLE)) assert.equal(spriteFor("wisdom", kind).frames.length, 4, `${kind} walks`);
+  for (const kind of Object.keys(PEOPLE)) assert.equal(spriteFor("wisdom", kind).frames.length, 8, `${kind} walks`);
   for (const [kind, spec] of Object.entries(PROPS)) assert.ok(spec.paint, kind);
 });
 
 test("no scene opens on a wall at arm's length, from any spawn (regression: trail from the ridge)", () => {
-  for (const tale of ["wisdom", "tide", "orchestra", "olives"])
+  for (const tale of talesWithLayouts())
     for (const [id, layout] of Object.entries(layoutsFor(tale))) {
       const level = buildLevel(layout);
       for (const [from, [sx, sy]] of Object.entries(layout.spawn)) {

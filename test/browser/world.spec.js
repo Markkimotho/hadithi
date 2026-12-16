@@ -20,8 +20,9 @@ test("the world loads on entry in first person, walking needs no click, and dial
   expect(before.art.walls).toBeGreaterThan(1);
   expect(before.art.sprites).toBeGreaterThan(10);
   expect(before.art.hands).toBe(true);
+  expect(before.art.animated).toBeGreaterThan(4);
   expect(before.frame.walls).toBeGreaterThan(0);
-  // The raycast view is a real canvas with pixels in it, scaled up sharp.
+  // The raycast view is a real canvas with pixels in it, scaled with crisp pixels.
   const painted = await page.evaluate(() => {
     const c = document.querySelector(".world-view");
     const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
@@ -30,7 +31,7 @@ test("the world loads on entry in first person, walking needs no click, and dial
     return { lit, pixelated: getComputedStyle(c).imageRendering };
   });
   expect(painted.lit).toBeGreaterThan(50);
-  expect(painted.pixelated).toMatch(/pixelated|crisp/);
+  expect(painted.pixelated).toBe("pixelated");
   // No click into the canvas: the keys walk and turn straight away.
   await page.keyboard.down("w");
   await expect.poll(async () => moved(await state(page), before)).toBeGreaterThan(0.7);
@@ -225,4 +226,20 @@ test("the world and its fonts load offline from the production cache", async ({ 
   await walk(page, "tracks");
   await expect.poll(async () => (await save(page))?.actions.at(-1)?.id).toBe("tracks");
   await context.setOffline(false);
+});
+
+test("the courtyard weaver walks across the view with different stride frames", async ({ page }) => {
+  await enter(page, "wisdom", { motion: true });
+  const first = (await state(page)).actors.find((a) => a.id === "weaver");
+  const frames = new Set();
+  await expect
+    .poll(
+      async () => {
+        const actor = (await state(page)).actors.find((a) => a.id === "weaver");
+        if (actor.moving && actor.facing === "side") frames.add(actor.frame);
+        return frames.size >= 4 && actor.walked > 0.7 && actor.x > first.x + 0.6;
+      },
+      { intervals: [40, 60, 80] },
+    )
+    .toBe(true);
 });

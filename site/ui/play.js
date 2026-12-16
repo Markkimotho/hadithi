@@ -66,6 +66,7 @@ export function createPlay(main, ctx) {
     </header>
     <div class="hud-crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div class="play-prompt" hidden></div>
+    <div class="first-steps" hidden>${matchMedia("(pointer: coarse)").matches ? "Swipe to look around. Tap a diamond to walk there." : "WASD to walk · Drag to look · Click a diamond to interact"}</div>
     <div class="hud-bag" role="group" aria-label="What you carry"></div>
     <div class="play-chapter" aria-hidden="true" hidden><span class="eyebrow"></span><h2></h2></div>
     <div class="play-markers"></div>
@@ -80,7 +81,7 @@ export function createPlay(main, ctx) {
           <div class="story-roll"></div>
         </div>
         <div class="story-choices" role="group" aria-label="What you could do"></div>
-        <button class="story-next" hidden aria-label="Go on"><span aria-hidden="true">▼</span><kbd aria-hidden="true">E</kbd></button>
+        <button class="story-next" hidden aria-label="Go on"><span aria-hidden="true">Go on</span><kbd aria-hidden="true">E</kbd></button>
       </div>
     </section>
     <div class="play-touch">
@@ -122,6 +123,7 @@ export function createPlay(main, ctx) {
   // ── Telling ────────────────────────────────────────────────────────────
   function tell(list) {
     clearTimeout(chapterTimer);
+    $(".first-steps").hidden = true;
     stopTyping();
     beats = list.filter((b) => b.kind !== "narrate" || b.text || b.notes?.length);
     beat = -1;
@@ -210,7 +212,7 @@ export function createPlay(main, ctx) {
     );
     for (const n of notes) {
       if (n.kind === "item" && n.gained && world) {
-        const target = (bagEl.querySelector(".bag-slot:not(.filled)") ?? bagEl).getBoundingClientRect();
+        const target = (bagEl.querySelector(`[data-item="${n.id}"]`) ?? bagEl).getBoundingClientRect();
         const stage = world.root.getBoundingClientRect();
         world.flyToBag(n.id, { x: target.left + target.width / 2 - stage.left, y: target.top + target.height / 2 - stage.top });
         $(".journal-dot").hidden = false;
@@ -287,6 +289,7 @@ export function createPlay(main, ctx) {
     const v = view();
     if (v.ending) return;
     if (conversation) return showConversation();
+    $(".first-steps").hidden = Boolean(v.actions.length === 0 || v.turn || v.clues.length || near || v.puzzleData);
     const puzzle = v.puzzleData && !v.flags[v.puzzleData.solvedFlag] ? v.puzzleData : null;
     const layout = bridge.read()?.layout;
     const menu = v.actions.filter((a) => layout?.menu.includes(a.id));
@@ -552,6 +555,7 @@ export function createPlay(main, ctx) {
     band.dataset.state = "ended";
     endingEl.querySelector("#retell").onclick = () => ctx.restart();
     endingEl.querySelector("#rewind")?.addEventListener("click", () => ctx.rewind());
+    endingEl.querySelector("#share-ending").onclick = ctx.share;
     endingEl.querySelector("#open-chronicle").onclick = () => ctx.chronicle();
     endingEl.querySelector("#another-story").onclick = () => ctx.library();
     endingEl.querySelector("#ending-title").focus({ preventScroll: true });
@@ -591,11 +595,14 @@ export function createPlay(main, ctx) {
       ...list.map((place) => {
         const label = place.name ?? place.actions[0].label;
         const el = document.createElement("button");
-        el.className = `world-marker${place.exit ? " world-exit" : " sr-only"}${place.actions.some((a) => a.remembered) ? " remembered" : ""}`;
+        el.className = `world-marker${place.exit ? " world-exit" : " glint"}${place.actions.some((a) => a.remembered) ? " remembered" : ""}`;
         el.dataset.place = place.id;
         el.innerHTML = place.exit ? `<span class="marker-arrow" aria-hidden="true"></span><span>${escape(signpost(place))}</span>` : escape(label);
         el.setAttribute("aria-label", `${place.exit ? "Take the road" : "Go to"}: ${label}`);
-        el.title = label;
+        if (!place.exit) {
+          el.innerHTML = `<span>${escape(label)}</span>`;
+          el.dataset.locked = String(!place.actions.some(a => a.enabled));
+        } else el.title = label;
         el.onclick = () => world?.walkTo(place.id, true);
         return el;
       }),
@@ -609,6 +616,7 @@ export function createPlay(main, ctx) {
 
   function onNear({ place, carrying, liftable }) {
     near = place;
+    if (near || liftable || carrying) $(".first-steps").hidden = true;
     $("[data-lift]").disabled = !carrying && !liftable;
     $("[data-lift]").setAttribute("aria-label", carrying ? `Set down the ${carrying}` : liftable ? `Lift the ${liftable}` : "Lift");
     $("[data-throw]").disabled = !carrying;
@@ -624,7 +632,7 @@ export function createPlay(main, ctx) {
     const enabled = place?.actions.filter((a) => a.enabled) ?? [];
     let key = "E",
       text;
-    if (place && enabled.length > 1) text = `Talk to ${place.name ?? "them"}`;
+    if (place && place.actions.length > 1 && enabled.length) text = place.name ? `Talk to ${place.name}` : "See choices";
     else if (place && enabled.length === 1) text = enabled[0].label;
     else if (place) text = place.actions[0].requires ? `${place.actions[0].label}: ${place.actions[0].requires}` : place.actions[0].label;
     else if (carrying) {
@@ -648,7 +656,13 @@ export function createPlay(main, ctx) {
     if (state) drawMinimap(minimapEl, state);
     for (const el of markersEl.children) {
       const place = places.find((p) => p.id === el.dataset.place);
-      if (!place?.exit || !state) continue;
+      if (!place || !state) continue;
+      if (!place.exit) {
+        const p = world.marker(place);
+        el.classList.toggle("sr-only", !p || p.y < 0 || p.y > h);
+        el.style.transform = p ? `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)` : "";
+        continue;
+      }
       const mid = place.tiles.reduce((m, [x, y]) => [m[0] + x / place.tiles.length, m[1] + y / place.tiles.length], [0, 0]);
       const at = world.project(mid, 1.7);
       const half = (el.offsetWidth || 120) / 2 + 12;
@@ -811,6 +825,8 @@ export function createPlay(main, ctx) {
           messageEl.classList.add("show");
         },
         onFrame,
+        onMove: () => { $(".first-steps").hidden = true; },
+        onStep: ctx.audio.footstep,
         onImpact: (impulse) => impulse > 1.2 && ctx.audio.sfx("click"),
       },
       onError: (error) => {

@@ -1,8 +1,8 @@
 # Hadithi
 
-Four old tales you can walk into. *Hadithi* means "stories" in Swahili.
+Six old tales you can walk into. *Hadithi* means "stories" in Swahili.
 
-Each tale is a short first-person adventure that plays in your browser. You walk the world as the hero of a story first told in Ghana, Japan, Germany or Baghdad. A storyteller tells it as you go. What you look at, what you take, who you talk to and what you dare decide how it ends.
+Each tale is a short first-person adventure that plays in your browser. You walk the world as the hero of a story from Ghana, Zanzibar, southern Nigeria, Japan, Germany or Baghdad. A storyteller tells it as you go. What you look at, what you take, who you talk to and what you dare decide how it ends.
 
 **[Play Hadithi](https://hadithi-i2us.onrender.com)**: free, no account, nothing to install. It works on a computer or a phone, and offline once it has loaded.
 
@@ -11,6 +11,8 @@ Each tale is a short first-person adventure that plays in your browser. You walk
 | Tale | Told in | You play | Length |
 | --- | --- | --- | --- |
 | **The Wisdom in the Pot** | Fante, Ghana | Kweku Tsin, Anansi's son | 15 to 25 minutes |
+| **The Monkey and the Shark** | Swahili, Zanzibar | Keema the monkey | 10 to 15 minutes |
+| **When Water Came to Visit** | Southern Nigeria | Moon | 10 to 15 minutes |
 | **The Palace Beneath the Tide** | Japan, the Tango coast | Urashima Tarō, a fisherman | 15 to 25 minutes |
 | **The Midnight Orchestra** | Germany, the Grimm collection | The donkey | 15 to 25 minutes |
 | **The Olive Jar** | Baghdad, *The Thousand and One Nights* | The courtyard cadi, a child judge | 15 to 25 minutes |
@@ -24,6 +26,7 @@ Each tale has four endings, one of them secret. See [the tales](docs/the-tales.m
 - **Leaps, climbs and arguments are played by hand.** Your choices make them easier. If you would rather the dice decide, turn that off in Settings.
 - **Think it through.** Your journal keeps what you have found. Put two things together to see what they mean. A true connection opens new conversations and new endings.
 - **Each ending teaches something.** Start again and the tale remembers it. Secret endings need what an earlier telling taught you.
+- **Share a story.** Send a friend a tale from the collection or share your ending with the same dice seed. Your saved actions stay in your browser.
 - **Nothing is lost.** Your journey saves after every step. Take back a step at any time.
 
 ## Guides

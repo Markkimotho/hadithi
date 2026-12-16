@@ -4,10 +4,15 @@ import tideMaps from "../../maps/tide/index.js";
 import orchestraMaps from "../../maps/orchestra/index.js";
 import olivesMaps from "../../maps/olives/index.js";
 
+import { heartMaps, skyMaps } from "./coast.js";
+
 const tiled = { wisdom: wisdomMaps, tide: tideMaps, orchestra: orchestraMaps, olives: olivesMaps };
 const raw = Object.fromEntries(
   Object.entries(tiled).map(([tale, maps]) => [tale, Object.fromEntries(Object.entries(maps).map(([id, map]) => [id, parseTiledMap(map, `${tale}/${id}`)]))]),
 );
+
+raw.heart = heartMaps;
+raw.sky = skyMaps;
 
 /**
  * Parsed layouts keyed by scene id. Shared-ground scenes inherit terrain,

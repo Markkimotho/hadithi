@@ -32,6 +32,11 @@ the maps for the world to load. It is generated, so don't edit it by hand.
   - `person`: people and animals, painted with walk frames. `wander` lets them amble, `perch` raises them
     (Anansi up the trunk, a cat on a wall), and `when: "<flag>"` shows them
     only once the story has brought them.
+    Use `patrol` for a repeating list of destinations in tile coordinates,
+    such as `[[16,6],[10,6]]`. Keep the route inside the radius set by
+    `wander`. Grounded walkers follow a path on the collision grid. Planck
+    resolves each step against walls, other walkers, props and the player.
+    A character who disappears also releases their tile.
   - `flow`: a rectangle with a `force` in metres per second squared: a river
     current, a tide, a reversing surge.
 

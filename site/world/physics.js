@@ -61,7 +61,7 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     [W + 0.5, H / 2, 0.5, H / 2 + 1],
   ])
     ground.createFixture(new planck.Box(hx, hy, { x: cx, y: cy }, 0), { friction: 0.2, userData: "bounds" });
-  for (const r of solidRects(layout))
+  for (const r of solidRects({ ...layout, people: [] }))
     ground.createFixture(new planck.Box(r.w / 2, r.h / 2, { x: r.x + r.w / 2, y: r.y + r.h / 2 }, 0), { friction: 0.3 });
 
   const player = world.createBody({
@@ -74,10 +74,17 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
   player.createFixture(new planck.Circle(PLAYER.radius), { density: 2.5, friction: 0 });
   player.setUserData({ kind: "player" });
 
-  // People who stand still are solid; you walk round them, not through them.
-  for (const person of layout.people ?? [])
-    if (!person.wander && !person.perch)
-      ground.createFixture(new planck.Circle({ x: person.at[0] + 0.5, y: person.at[1] + 0.5 }, 0.34), { friction: 0.2, userData: "person" });
+  // A stationary character occupies a map cell while present. Keep this
+  // separate from the wall mesh so joining a party frees that cell.
+  const standing = new Map();
+  for (const person of layout.people ?? []) {
+    if (person.wander || person.perch) continue;
+    const body = world.createBody({
+      type: "static", position: { x: person.at[0] + 0.5, y: person.at[1] + 0.5 },
+    });
+    body.createFixture(new planck.Box(0.5, 0.5), { friction: 0.2, userData: "person" });
+    standing.set(person, body);
+  }
 
   const props = [];
   for (const [index, p] of layout.props.entries()) {
@@ -87,6 +94,7 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     const body = world.createBody({
       type: "dynamic",
       position: { x: p.at[0] + 0.5, y: p.at[1] + 0.5 },
+      bullet: true,
       linearDamping: spec.damping,
       angularDamping: spec.angular,
     });
@@ -95,6 +103,31 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     const prop = { id, kind: p.kind, spec, body, z: 0, vz: 0, carried: false, cracked: cracked.includes(id), source: p };
     body.setUserData(prop);
     props.push(prop);
+  }
+
+  // Use the actual fixture geometry, including rotated crates, when a body
+  // enters the world. A blocked release must leave the object in hand.
+  function fits(at, radius, ignore = null) {
+    let free = true;
+    const circle = new planck.Circle(radius);
+    const transform = new planck.Transform(at, 0);
+    world.queryAABB({
+      lowerBound: { x: at.x - radius, y: at.y - radius },
+      upperBound: { x: at.x + radius, y: at.y + radius },
+    }, (fixture) => {
+      const other = fixture.getBody();
+      if (other !== ignore && planck.testOverlap(circle, 0, fixture.getShape(), 0, transform, other.getTransform())) free = false;
+      return free;
+    });
+    return free;
+  }
+
+  function addWalker(at, radius) {
+    if (!fits(at, radius)) return null;
+    const body = world.createBody({ type: "dynamic", position: at, fixedRotation: true, bullet: true });
+    body.createFixture(new planck.Circle(radius), { density: 1.8, friction: 0 });
+    body.setUserData({kind:"walker"});
+    return body;
   }
 
   // Hard knocks crack fragile things. Impulse is in N·s on a ~1-4 kg body.
@@ -197,6 +230,10 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     player,
     props,
     events,
+    addWalker,
+    setPresent(person, present) {
+      standing.get(person)?.setActive(present);
+    },
     setIntent(x, y, run = false) {
       intent.x = x;
       intent.y = y;
@@ -210,7 +247,7 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     },
     liftable,
     lift(prop = liftable()) {
-      if (!prop || carrying) return null;
+      if (!prop || carrying || !prop.spec.carry || prop.z > 0 || !props.includes(prop)) return null;
       carrying = prop;
       prop.carried = true;
       prop.body.setActive(false);
@@ -220,11 +257,20 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     throw(facing, power = 1) {
       if (!carrying) return null;
       const prop = carrying;
+      const at = player.getPosition();
+      const radius = prop.spec.radius;
+      const length = Math.hypot(facing.x, facing.y);
+      if (!length || !Number.isFinite(length)) return null;
+      facing = { x: facing.x / length, y: facing.y / length };
+      const reach = PLAYER.radius + radius + 0.08;
+      let release;
+      for (let i = 1; i <= 8; i++) {
+        release = { x: at.x + facing.x * reach * i/8, y: at.y + facing.y * reach * i/8 };
+        if (!fits(release, radius, player)) return null;
+      }
       carrying = null;
       prop.carried = false;
-      const at = player.getPosition();
-      const reach = PLAYER.radius + (prop.spec.radius ?? prop.spec.half) + 0.08;
-      prop.body.setPosition({ x: at.x + facing.x * reach, y: at.y + facing.y * reach });
+      prop.body.setPosition(release);
       prop.body.setActive(true);
       const v = player.getLinearVelocity();
       prop.body.setLinearVelocity({ x: v.x + facing.x * 6.5 * power, y: v.y + facing.y * 6.5 * power });
@@ -239,10 +285,12 @@ export function createPhysics(planck, layout, start, { cracked = [] } = {}) {
     },
     step,
     /** Advance real time with a fixed step; returns the leftover fraction. */
-    advance(dt, carry = 0) {
+    advance(dt, carry = 0, beforeStep, afterStep) {
       let acc = carry + Math.min(dt, 0.1);
       while (acc >= STEP) {
+        beforeStep?.(STEP);
         step();
+        afterStep?.(STEP);
         acc -= STEP;
       }
       return acc;

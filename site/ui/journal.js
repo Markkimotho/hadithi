@@ -141,6 +141,6 @@ export function endingHtml(ep, v, { news, found }) {
   }
   <h2>The footsteps that brought you here</h2><ul class="footsteps">${meaningful.map((text) => `<li>${escape(text)}</li>`).join("")}</ul>
   <dl class="run-stats">${stats.map(([k, x]) => `<div><dt>${k}</dt><dd>${escape(x)}</dd></div>`).join("")}</dl>
-  <div class="ending-buttons"><button id="retell" class="button">Tell it again ◈</button>${v.checkpoint ? '<button id="rewind" class="button secondary">Go back to the last turning point ↶</button>' : ""}<button id="open-chronicle" class="button secondary">Chronicle</button><button id="another-story" class="button secondary">Another tale →</button></div>
+  <div class="ending-buttons"><button id="retell" class="button">Tell it again ◈</button>${v.checkpoint ? '<button id="rewind" class="button secondary">Go back to the last turning point ↶</button>' : ""}<button id="share-ending" class="button secondary">Share ending</button><button id="open-chronicle" class="button secondary">Chronicle</button><button id="another-story" class="button secondary">Another tale →</button></div>
 </article>`;
 }

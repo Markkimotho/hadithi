@@ -5,6 +5,14 @@ import { Game } from "../site/game.js";
 import { episodeById } from "../site/stories.js";
 
 export const walkthroughs = [
+  { episode: "heart", name: "A lie that gets you home", steps: ["landing","ride","steer","story","home","tree"], expect:{ending:"tree"} },
+  { episode: "heart", name: "Fruit for a cautious friendship", steps: ["pick","sand","askCrab","rope","landing","reef","letter","ride","steer","hold","story","home","friends"], expect:{ending:"friends"} },
+  { episode: "heart", name: "Float with the current", steps: ["landing","ride","shoal","gourd","deep","float","gap","swim"], expect:{ending:"swim"} },
+  { episode: "heart", name: "A witness returns to court", echoes:["answer"], steps: ["landing","cord","reef","letter","deduce:order+knot","ride","shoal","deep","float","message","speak","court"], expect:{ending:"court"} },
+  { episode: "sky", name: "The first moonrise", steps: ["wall","gate","steps","ladder","climb","above"], expect:{ending:"above"} },
+  { episode: "sky", name: "One family at a time", steps: ["guests","wall","hearth","carry","horn","pool","steps","call","feast"], expect:{ending:"feast"} },
+  { episode: "sky", name: "Open the stream", steps: ["well","line","reeds","bend","deduce:ring+reed","basket","wall","gate","steps","brace","sluice","channel"], expect:{ending:"channel"} },
+  { episode: "sky", name: "Two skies", echoes:["below"], steps: ["well","look","wall","rope","gate","pool","star","deduce:bowl+star","steps","call","ladder","help","mirror"], expect:{ending:"mirror"} },
   // ── 01 · The Wisdom in the Pot ─────────────────────────────────────────
   {
     episode: "wisdom",

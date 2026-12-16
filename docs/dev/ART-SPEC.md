@@ -9,10 +9,13 @@ a committed image. The same seed paints the same pixels on every machine, and
 - `site/world/ray/textures.js`: each tradition's palette (`PALETTES`), walls
   (128 × 256, one metre wide and 2.5 m tall), floors (64 × 64), the beamed
   ceiling for interiors, and the skyline over the horizon (512 × 96).
-- `site/world/ray/sprites.js`: people (`PEOPLE`, 64 × 128, four walk frames),
-  animals (64 × 64, four frames, painted side-on and mirrored to face the way
+- `site/world/ray/sprites.js`: people (`PEOPLE`, 64 × 96, eight walking poses per view),
+  animals (64 × 64, eight frames, painted side-on and mirrored to face the way
   they walk), things (`PROPS`, 64 × 64), the hero's hands (`HANDS`) and the
-  gold marker over places you can act on.
+  animated fire.
+- `site/world/ray/actors.js` draws the front, side and back poses.
+- `site/world/walkers.js` chooses the pose from distance travelled after the physics step.
+- `site/world/ray/landscape.js` paints the outdoor panoramas and the live menu backdrops.
 - `site/world/ray/paint.js`: the painter (rectangles, lit ellipses, polygons,
   thick lines, tiling noise, ink outlines).
 
@@ -62,7 +65,7 @@ For every tale:
 - every wall, floor and sprite any map uses has a painter and the expected
   size, walls are opaque, sprites paint something and stand a plausible
   height;
-- people and animals have four walk frames of one size;
+- people and animals have eight walk frames of one size;
 - every person's portrait crop finds a face;
 - every hero has hands;
 - every cell of every level has a floor texture.

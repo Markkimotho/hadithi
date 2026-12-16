@@ -49,6 +49,9 @@ export const PALETTES = {
 };
 export const paletteOf = (tale) => PALETTES[tale] ?? PALETTES.wisdom;
 
+PALETTES.heart={...PALETTES.wisdom,water:"#157d99",waterLight:"#6ae7cd",sand:"#e7b078",leaf:"#117562"};
+PALETTES.sky={...PALETTES.wisdom,wall:"#c95c42",water:"#265698",waterLight:"#5ad4ce",cloth2:"#ffad26",cloth3:"#70549f"};
+
 const C = (pal, key) => rgb(pal[key]);
 const seedOf = (...parts) => hash32(parts.join(":"));
 
@@ -73,6 +76,15 @@ function mudWall(pal, seed) {
       x = nx;
       y = ny;
     }
+  }
+  // A continuous hand-painted band across the adobe courses.
+  const clay="#7e3531",ochre="#f9b85a";
+  for(const y of [11,19,116,151])rect(t,0,y,WALL,4,clay);
+  for(const y of [121,147])rect(t,0,y,WALL,3,ochre);
+  for(let x=0;x<WALL;x+=32){
+    polygon(t,[[x,146],[x+16,124],[x+32,146]],clay);
+    polygon(t,[[x+8,145],[x+16,134],[x+24,145]],ochre);
+    rect(t,x,127,4,5,ochre);
   }
   return t;
 }

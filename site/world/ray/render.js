@@ -26,6 +26,7 @@ export function createTarget(width, height) {
     zbuf: new Float32Array(width),
     columns: columnBuffers(width),
     cone: new Float32Array(width),
+    skyU: new Int32Array(width),
   };
 }
 
@@ -148,6 +149,16 @@ export function renderFrame(target, prepared, cam, view) {
   // ── 1. Sky or ceiling, and floor ─────────────────────────────────────────
   const [top, bottom] = light.sky;
   const sky = art.skyline;
+  const panorama = !level.indoor && !light.submerged && art.panorama;
+  const density = light.density * (panorama ? 0.6 : 1);
+  const exposure = Math.min(1, 0.34 + light.day * 0.92);
+  if (panorama) {
+    // Mirror at the two seams. Project azimuth once per column, not per pixel.
+    for (let x = 0; x < W; x++) {
+      const a = cam.angle + Math.atan(((2*x)/W-1)*cam.plane);
+      target.skyU[x] = Math.min(panorama.w-1, Math.floor(Math.acos(Math.cos(a)) / Math.PI * panorama.w));
+    }
+  }
   const skyRows = Math.max(1, Math.round((SKY_H * H) / 240));
   const leftX = cam.dirX - cam.planeX,
     leftY = cam.dirY - cam.planeY;
@@ -159,6 +170,14 @@ export function renderFrame(target, prepared, cam, view) {
     const row = y * W;
     const below = y + 0.5 - horizon;
     if (below <= 0 && !ceiling) {
+      if (panorama) {
+        const offset = Math.max(0, panorama.h - 1 - Math.floor(-below * panorama.h / (H * 0.56))) * panorama.w;
+        for (let x = 0; x < W; x++) {
+          const c = panorama.data[offset + target.skyU[x]];
+          data[row+x] = 0xff000000 | ((((c>>>16)&255)*exposure)<<16) | ((((c>>>8)&255)*exposure)<<8) | ((c&255)*exposure);
+        }
+        continue;
+      }
       // Sky: gradient to the horizon, then the far skyline in fog colour.
       const k = Math.max(0, Math.min(1, (y - (horizon - H * 0.6)) / (H * 0.6)));
       const sr = top[0] + (bottom[0] - top[0]) * k,
@@ -188,7 +207,7 @@ export function renderFrame(target, prepared, cam, view) {
     // Floor below the horizon, ceiling above it indoors.
     const isFloor = below > 0;
     const dist = isFloor ? (eye * f) / below : ((WALL_H - eye) * f) / -below;
-    const fog = fogAmount(dist, light.density);
+    const fog = fogAmount(dist, density);
     const day = dayDiffuse(dist, 0) * 0.92;
     const amb = nightAmbient(dist) * night;
     const fall = 1 / (1 + 0.055 * dist * dist);
@@ -258,7 +277,7 @@ export function renderFrame(target, prepared, cam, view) {
     const y0 = Math.max(0, Math.ceil(top)),
       y1 = Math.min(H, Math.ceil(top + span));
     const side = cols.side[x];
-    const fog = fogAmount(dist, light.density);
+    const fog = fogAmount(dist, density);
     const day = dayDiffuse(dist, side);
     const amb = nightAmbient(dist) * night * (side ? 0.85 : 1);
     const fall = cone[x] / (1 + 0.055 * dist * dist);
@@ -273,7 +292,8 @@ export function renderFrame(target, prepared, cam, view) {
       mb += lamp[2] * (side ? 0.8 : 1);
     }
     const keep = 1 - fog;
-    const tx = Math.min(tex.w - 1, (cols.wallX[x] * tex.w) | 0);
+    const wallU = cols.wallX[x];
+    const tx = Math.min(tex.w - 1, (wallU * tex.w) | 0);
     const step = tex.h / span;
     let ty = (y0 - top) * step;
     for (let y = y0; y < y1; y++, ty += step) {
@@ -301,16 +321,18 @@ export function renderFrame(target, prepared, cam, view) {
     if (thing.shadow === false) continue;
     const ground = project(cam, thing.x, thing.y, 0, W, H, { horizon, eye });
     if (!ground) continue;
-    const rx = (thing.sprite.w * 0.36 * ground.scale) | 0,
+    const rx = (Math.min(thing.sprite.w,1.5) * 0.4 * ground.scale) | 0,
       ry = Math.max(1, (rx * 0.22) | 0);
     const lift = Math.max(0, thing.z ?? 0);
-    const dark = 0.62 + Math.min(0.3, lift * 0.25);
+    const strength = 0.55 - Math.min(0.45, lift * 0.3);
     for (let y = Math.max(0, (ground.y - ry) | 0); y < Math.min(H, ground.y + ry); y++)
       for (let x = Math.max(0, (ground.x - rx) | 0); x < Math.min(W, ground.x + rx); x++) {
         if (ground.depth >= zbuf[x]) continue;
         const dx = (x - ground.x) / rx,
           dy = (y - ground.y) / ry;
-        if (dx * dx + dy * dy > 1) continue;
+        const radius = dx*dx + dy*dy;
+        if (radius > 1) continue;
+        const dark = 1 - strength * (1-radius);
         const i = y * W + x,
           c = data[i];
         data[i] = 0xff000000 | ((((c >>> 16) & 255) * dark) << 16) | ((((c >>> 8) & 255) * dark) << 8) | ((c & 255) * dark);
@@ -319,25 +341,25 @@ export function renderFrame(target, prepared, cam, view) {
   let drawn = 0;
   for (const { thing, foot } of placed) {
     const s = thing.sprite;
-    const tex = (s.frames && s.frames[thing.frame | 0]) || s.tex;
+    const tex = thing.pose ?? s.frames?.[thing.frame] ?? s.tex;
     const height = s.h * foot.scale,
       width = s.w * foot.scale;
     const left = foot.x - width / 2,
-      topY = foot.y - height;
+      topY = foot.y - height * (1 - (s.footInset ?? 0));
     const x0 = Math.max(0, Math.floor(left)),
       x1 = Math.min(W, Math.ceil(left + width));
     const y0 = Math.max(0, Math.floor(topY)),
       y1 = Math.min(H, Math.ceil(foot.y));
     if (x0 >= x1 || y0 >= y1) continue;
     const d = foot.depth;
-    const fog = fogAmount(d, light.density);
+    const fog = fogAmount(d, density);
     const day = dayDiffuse(d, 0);
     const amb = nightAmbient(d) * night;
     const fall = 1 / (1 + 0.055 * d * d);
     if (lamps.length) lampAt(thing.x, thing.y, lamp);
     else lamp[0] = lamp[1] = lamp[2] = 0;
     const glow = Math.max(s.emit ?? 0, thing.glow ?? 0);
-    const bright = thing.highlight ? 1.22 : 1;
+    const bright = (thing.highlight ? 1.18 : 1) * (s.person || s.animal ? 1.22 : 1);
     const keep = 1 - fog * (1 - glow * 0.7);
     let any = false;
     for (let x = x0; x < x1; x++) {

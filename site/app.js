@@ -5,11 +5,10 @@ import * as audio from "./ui/audio.js";
 import { escape } from "./ui/widgets.js";
 import { createPlay } from "./ui/play.js";
 import { playable } from "./world/bridge.js";
-import { mountTitleView, paintThumb } from "./ui/title.js";
+import { mountLibrary, icon } from "./ui/title.js";
 
 const $ = (selector) => document.querySelector(selector);
 const flat = (title) => title.replace("\n", " ");
-const pad = (n) => String(n).padStart(2, "0");
 
 // ── Persistent player state ───────────────────────────────────────────────
 let settings = {
@@ -28,7 +27,6 @@ const discoveries = perTale("discoveries", episodes, (ep, id) => Object.hasOwn(e
 const knownEchoes = perTale("echoes", episodes, (ep, id) => Object.hasOwn(ep.echoes ?? {}, id));
 const earnedMarks = perTale("marks", episodes, (ep, id) => (ep.marks ?? []).some((m) => m.id === id));
 const runs = chronicle(episodes);
-const tips = new Set(read("tips", []));
 const recorded = read("recorded", {});
 
 // ── Session UI state ──────────────────────────────────────────────────────
@@ -66,7 +64,9 @@ function applySettings() {
   const button = $("#sound-link");
   if (!button) return;
   button.setAttribute("aria-pressed", String(on));
-  button.textContent = on ? "Sound: on" : "Sound: off";
+  button.innerHTML = icon(on ? "sound" : "mute");
+  button.title = on ? "Mute sound" : "Enable sound";
+  button.setAttribute("aria-label", button.title);
 
 }
 applySettings();
@@ -129,12 +129,12 @@ function showSettings() {
     "Settle into the story",
     `<p>Time advances with your actions. Reading, inspecting your bag, thinking, and opening the journal never run down a clock.</p>
     <h3 class="setting-group">Sound</h3>
-    ${row("sound", "Sound effects", "Dice, discoveries, interruptions. Off by default.", check("sound", settings.sound))}
+    ${row("sound", "Sound effects", "Footsteps, dice, discoveries and interruptions. Off by default.", check("sound", settings.sound))}
     ${row("ambience", "Ambience", "Procedural rain, sea, market, and night. Generated live; no recordings.", check("ambience", settings.ambience))}
     ${row("volume", "Volume", `${settings.volume}%`, `<input id="volume" type="range" min="0" max="100" step="5" value="${settings.volume}">`)}
     <h3 class="setting-group">Comfort</h3>
     ${row("trials", "Physical trials", "Leaps, climbs and arguments are played by hand. Turn off to let the dice decide instead.", check("trials", settings.trials))}
-    ${row("motion", "Scene motion", "Weather, dice tumbling, and encounter feedback.", check("motion", settings.motion))}
+    ${row("motion", "Scene motion", "Walking characters, weather, camera sway and dice.", check("motion", settings.motion))}
     ${row("text-size", "Story text size", "Applies to story and journal text.", `<select id="text-size">${[["normal", "Standard"], ["large", "Large"], ["larger", "Larger"]].map(([v, l]) => `<option value="${v}" ${settings.size === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
     ${row("assist", "Storyteller’s grace", "New journeys add +2 to every dice check. Shown in every roll.", check("assist", settings.assist))}
     ${row("carry", "Carry echoes", "New journeys remember what earlier endings taught you.", check("carry", settings.carryEchoes))}
@@ -223,91 +223,65 @@ function showChronicle(id) {
 }
 
 // ── The title screen ──────────────────────────────────────────────────────
-function endingSlots(ep) {
-  return Object.entries(ep.endings)
-    .map(([id, e]) => {
-      const found = discoveries[ep.id].includes(id);
-      return `<span class="slot ${found ? "found" : ""} ${e.secret ? "secret" : ""}" title="${found ? escape(e.title) : e.secret ? "Secret ending" : "Undiscovered ending"}">${e.secret ? "✦" : "◆"}</span>`;
-    })
-    .join("");
+let selection = episodeById(new URLSearchParams(location.search).get("tale"))?.id;
+async function shareStory(ep, result) {
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set("tale", ep.id);
+  if (result) url.searchParams.set("seed", seedCode(result.seed));
+  const title = flat(ep.title) + " · Hadithi";
+  const text = result ? `I reached “${result.endingData.title}” in ${flat(ep.title)}. Where will you end up?` : ep.hook;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, text, url: url.href });
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(result ? text + " " + url.href : url.href);
+    toast(result ? "Ending and story link copied." : "Story link copied.");
+  } catch {
+    showDialog("Share this story", `<p>${escape(text)}</p><input id="story-link" aria-label="Story link" readonly value="${escape(url.href)}">`);
+    $("#story-link").select();
+  }
 }
+
 function library() {
   play?.destroy();
   play = null;
   game = null;
-  titleView?.destroy();
   document.body.classList.remove("playing");
   audio.setAmbience("none");
   main.className = "title-screen";
   delete main.dataset.theme;
   document.title = "Hadithi · Old tales you can walk into";
-  const total = episodes.reduce((n, ep) => n + Object.keys(ep.endings).length, 0);
-  const found = Object.values(discoveries).reduce((n, list) => n + list.length, 0);
-  main.innerHTML = `<canvas class="title-view" aria-hidden="true"></canvas><div class="title-shade" aria-hidden="true"></div>
-  <header class="title-head"><h1 class="title-logo">Hadithi</h1><p class="title-tag">Four old tales. Walk into one.</p></header>
-  <div class="title-tales" role="list" aria-label="The tales">${episodes
-    .map((ep) => {
-      const open = ready.has(ep.id);
-      const save = open && read(`save.${ep.id}`, null);
-      const echoes = knownEchoes[ep.id].length;
-      const marks = earnedMarks[ep.id].length;
-      return `<article class="tale-card" role="listitem" data-tale="${ep.id}" tabindex="-1">
-        <canvas class="tale-thumb" aria-hidden="true"></canvas>
-        <div class="tale-meta"><span class="tale-origin">Tale ${Number(ep.number)} · ${escape(ep.region)}</span><h2>${escape(flat(ep.title))}</h2><p>${escape(ep.hook)}</p>
-        <div class="tale-progress"><span class="slots" aria-label="${discoveries[ep.id].length} of ${Object.keys(ep.endings).length} endings found">${endingSlots(ep)}</span><span>${echoes ? `◈ ${echoes}` : ""}</span><span>★ ${marks}/${ep.marks.length}</span></div>
-        <div class="tale-actions">${
-          open
-            ? `<button class="title-button primary" data-start="${ep.id}">${save ? "Continue" : "Play"}</button><button class="title-button" data-new="${ep.id}">${save ? "Start over" : "Options"}</button>`
-            : `<span class="retelling-note">Not ready yet.</span>`
-        }<button class="title-button" data-source="${ep.id}" aria-label="Where ${escape(flat(ep.title))} comes from">Source</button></div></div>
-      </article>`;
-    })
-    .join("")}</div>
-  <nav class="title-menu" aria-label="Menu"><button id="title-chronicle">Chronicle <small>${found}/${total}</small></button><button id="title-help">How to play</button><button id="title-settings">Settings</button><button id="sound-link" aria-pressed="false">Sound: off</button><button id="title-sources">Sources</button></nav>
-  <p class="title-foot">Hadithi means stories, in Swahili. Retold from public-domain collections. Free. No account.</p>`;
+  const saved = id => Boolean(read(`save.${id}`, null));
+  titleView = mountLibrary(main, {
+    episodes, initial: selection ?? episodes.find(ep => saved(ep.id))?.id, saved,
+    echoes: knownEchoes, found: discoveries, select: id => selection = id,
+    play: start, options: newJourney, share: shareStory,
+  });
   applySettings();
-  bind("[data-start]", (el) => start(el.dataset.start));
-  bind("[data-new]", (el) => newJourney(el.dataset.new));
-  bind("[data-source]", (el) => sources(el.dataset.source));
   $("#title-chronicle").onclick = () => showChronicle();
   $("#title-help").onclick = showHelp;
   $("#title-settings").onclick = showSettings;
   $("#title-sources").onclick = () => sources();
   $("#sound-link").onclick = toggleSound;
-  // The backdrop shows whichever tale you are looking at.
-  titleView = mountTitleView(main.querySelector(".title-view"), settings.motion);
-  const cards = [...main.querySelectorAll(".tale-card")];
-  const focusTale = (card) => {
-    cards.forEach((c) => c.classList.toggle("focused", c === card));
-    titleView.show(episodeById(card.dataset.tale));
-  };
-  for (const card of cards) {
-    card.addEventListener("pointerenter", () => focusTale(card));
-    card.addEventListener("focusin", () => focusTale(card));
-  }
-  focusTale(cards.find((c) => read(`save.${c.dataset.tale}`, null)) ?? cards[0]);
-  // Still frames for the cards, one at a time so the page stays responsive.
-  cards.forEach((card, i) =>
-    setTimeout(() => {
-      if (card.isConnected) paintThumb(card.querySelector(".tale-thumb"), episodeById(card.dataset.tale));
-    }, 60 * (i + 1)),
-  );
 }
-// Arrow keys move between tales on the title screen.
+
 document.addEventListener("keydown", (event) => {
-  if (game || modal.open || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-  const cards = [...document.querySelectorAll(".tale-card")];
-  if (!cards.length) return;
-  const at = cards.findIndex((c) => c.classList.contains("focused"));
-  const next = cards[(at + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? cards.length - 1 : 1)) % cards.length];
+  if (game || modal.open || event.altKey || event.ctrlKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
   event.preventDefault();
-  (next.querySelector("[data-start]") ?? next).focus();
+  titleView(event.key === "ArrowLeft" ? -1 : 1);
 });
+
 
 /** A shared link can fix the dice: ?seed=CODE starts new journeys with it. */
 const linkSeed = parseSeedCode(new URLSearchParams(location.search).get("seed"));
-const freshSeed = () => linkSeed ?? newSeed();
-const freshOptions = (id) => ({ seed: freshSeed(), echoes: settings.carryEchoes ? knownEchoes[id] : [], assist: settings.assist });
+const linkedTale = new URLSearchParams(location.search).get("tale");
+const freshSeed = (id) => (!linkedTale || linkedTale === id ? linkSeed : null) ?? newSeed();
+const freshOptions = (id) => ({ seed: freshSeed(id), echoes: settings.carryEchoes ? knownEchoes[id] : [], assist: settings.assist });
 
 function start(id, options = null) {
   const ep = episodeById(id);
@@ -332,15 +306,17 @@ function start(id, options = null) {
 
 /** Put a game on screen: the world, the storyteller, the journal. */
 function openTale(next) {
-  titleView?.destroy();
+  selection = next.episode.id;
   titleView = null;
   play?.destroy();
   game = next;
+  audio.resume();
   endingNews = null;
   persist();
   document.title = `${flat(game.episode.title)} · Hadithi`;
   document.body.classList.add("playing");
   window.scrollTo(0, 0);
+  delete main.dataset.feature;
   play = createPlay(main, {
     getGame: () => game,
     act,
@@ -352,6 +328,7 @@ function openTale(next) {
     chronicle: () => showChronicle(game.episode.id),
     themes: showThemes,
     exportSave,
+    share: () => shareStory(game.episode, game.view()),
     settings,
     toast,
     audio,
@@ -382,7 +359,7 @@ function newJourney(id) {
   );
   $("#begin-fresh").onclick = () => {
     const code = $("#seed-now").value.trim();
-    const seed = code ? parseSeedCode(code) : freshSeed();
+    const seed = code ? parseSeedCode(code) : freshSeed(id);
     if (seed === null) {
       toast("A seed is up to seven letters and numbers.");
       return;

@@ -377,3 +377,15 @@ export function sfx(name) {
 }
 
 export const ambienceNames = Object.keys(AMBIENCES);
+
+// A short heel strike followed by the texture underfoot. Cadence comes from
+// distance travelled, so running, wading and standing still sound different.
+const surfaces = { earth: 720, sand: 1350, grass: 2400, mud: 450, cloth: 600, wood: 950, stone: 1800, water: 1650 };
+export function footstep(surface) {
+  if (!options.sfx || !ensure()) return;
+  const pitch = 0.9 + Math.random() * 0.2;
+  const wet = surface === "water" || surface === "mud";
+  burst({ kind: "pink", freq: (surfaces[surface] ?? 800)*pitch, level: wet ? 0.23 : 0.14, decay: wet ? 0.32 : 0.14 });
+  if (wet) burst({ start: 0.07, freq: 3200*pitch, level: 0.04, decay: 0.21 });
+  else tone({ freq: (surface === "wood" ? 190 : 115)*pitch, to: 51, level: 0.046, decay: 0.09 });
+}

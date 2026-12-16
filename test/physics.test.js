@@ -141,3 +141,11 @@ test("regression: a walked route reaches its end against a strong current", () =
   assert.ok(follow(createPhysics(planck, ford, [4, 6]), ford, [4, 6], [4, 13]), "wading across the ford");
   assert.ok(MIN_PUSH >= 0.7);
 });
+
+test("a character who leaves no longer blocks the player's path", () => {
+  const layout = room({ people: [{ kind: "potter", at: [4, 2] }] });
+  const phys = createPhysics(planck, layout, [1, 2]);
+  assert.ok(run(phys, 100, 1, 0).x < 4);
+  phys.setPresent(layout.people[0], false);
+  assert.ok(run(phys, 70, 1, 0).x > 5);
+});

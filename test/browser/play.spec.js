@@ -1,13 +1,13 @@
 // The story-first play screen: the storyteller, conversations, the journal,
 // endings, saves, and every Wisdom walkthrough played through the world.
 import { test, expect } from "@playwright/test";
-import { walkthroughs, commandsOf } from "../walkthroughs.js";
+import { walkthroughs, commandsOf, play } from "../walkthroughs.js";
 import { episodeById, episodes } from "../../site/stories.js";
-import { url, enter, save, story, settle, walk, perform, watchErrors, shot } from "./helpers.js";
+import { url, seedFor, enter, save, story, settle, walk, perform, watchErrors, shot } from "./helpers.js";
 
 const wisdom = episodeById("wisdom");
 /** Tales with a world for every scene. The shelf test checks this list against the game. */
-const PLAYABLE = ["wisdom", "tide", "orchestra", "olives"];
+const PLAYABLE = ["wisdom", "heart", "sky", "tide", "orchestra", "olives"];
 
 for (const tale of PLAYABLE)
   test.describe(`every ${tale} walkthrough is played through the world`, () => {
@@ -31,21 +31,25 @@ test("the title screen offers every tale with a world, and its menu opens source
   const errors = watchErrors(page);
   await page.goto("/?nosw");
   await expect(page.getByRole("heading", { name: "Hadithi", level: 1 })).toBeVisible();
-  await expect(page.locator(".tale-card")).toHaveCount(4);
-  for (const tale of PLAYABLE) await expect(page.locator(`[data-start="${tale}"]`)).toBeVisible();
+  await expect(page.locator(".tale-card")).toHaveCount(PLAYABLE.length);
+  for (const tale of PLAYABLE) {
+    await page.locator(`[data-tale="${tale}"]`).click();
+    await expect(page.locator(`[data-start="${tale}"]`)).toBeVisible();
+  }
+  await page.locator('[data-tale="wisdom"]').click();
   for (const ep of episodes.filter((e) => !PLAYABLE.includes(e.id))) await expect(page.locator(`[data-start="${ep.id}"]`)).toHaveCount(0);
-  // Every card gets a still of its tale, painted by the game's renderer.
-  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll(".tale-thumb")].every((c) => c.width === 160))).toBe(true);
+  // Every card gets an illustration.
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll(".tale-thumb")].every((c) => c.width===320 && c.getContext("2d").getImageData(160,100,1,1).data[3]===255))).toBe(true);
   await shot(page, `title-${info.project.name}`, { fullPage: true });
   // Arrow keys move between tales.
   await page.locator('[data-start="wisdom"]').focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.locator('.tale-card[data-tale="tide"]')).toHaveClass(/focused/);
+  await expect(page.locator('.tale-card[data-tale="heart"]')).toHaveClass(/focused/);
   await page.locator("#title-sources").click();
-  await expect(page.getByRole("link", { name: "Read the source collection ↗" })).toHaveCount(4);
+  await expect(page.getByRole("link", { name: "Read the source collection ↗" })).toHaveCount(PLAYABLE.length);
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.locator("#title-chronicle").click();
-  await expect(page.locator(".ending-list .secret")).toHaveCount(4);
+  await expect(page.locator(".ending-list .secret")).toHaveCount(PLAYABLE.length);
   await page.getByRole("button", { name: "Close dialog" }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
@@ -322,6 +326,8 @@ test("all text is at least 14px and nothing scrolls sideways at 320px", async ({
     await page.goto("/?nosw");
     await page.evaluate(() => document.fonts.ready);
     await check("title", width);
+    for (const button of await page.locator(".title-head button, .launch button").all())
+      await expect(button).toBeInViewport({ ratio: 1 });
     await enter(page);
     await check("telling", width);
     await settle(page);
@@ -333,4 +339,33 @@ test("all text is at least 14px and nothing scrolls sideways at 320px", async ({
     await page.locator("#back-library").click();
   }
   expect(await page.locator(".story-line").count()).toBe(0);
+});
+
+test("sharing a story or ending keeps the save private and strips test parameters", async ({ page }) => {
+  const result = play(walkthroughs.find((w) => w.episode === "heart" && w.expect.ending === "tree"));
+  await page.addInitScript((save) => {
+    localStorage.setItem("hadithi.v1.save.heart", JSON.stringify(save));
+    Object.defineProperty(navigator, "share", {
+      value: async (payload) => {
+        window.sharedStory = payload;
+      },
+    });
+  }, result.save());
+  await page.goto(url("heart", "&tale=heart"));
+  const link = new URL("/?tale=heart", page.url());
+  await page.locator("#share").click();
+  expect(await page.evaluate(() => window.sharedStory.url)).toBe(link.href);
+  await page.locator('[data-start="heart"]').click();
+  await page.locator("#share-ending").click({ timeout: 10000 });
+  const ending = await page.evaluate(() => window.sharedStory);
+  link.searchParams.set("seed", seedFor("heart"));
+  expect(ending.url).toBe(link.href);
+  expect(ending.text).toContain(result.view().endingData.title);
+});
+
+test("tapping a diamond walks to Sun and starts the conversation", async ({ page }) => {
+  await enter(page, "sky");
+  await settle(page);
+  await page.locator('.glint[data-place="guests"]').click({ timeout: 6000 });
+  await expect(page.locator(".story-line")).toContainText("how many fish");
 });

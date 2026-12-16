@@ -19,9 +19,9 @@ export function sceneThings(level, layout, art, { time = 0 } = {}) {
   for (const p of layout.people) {
     const sprite = art.sprites.get(spriteKey(p.kind, p.tint));
     if (!sprite) continue;
-    // Idle people breathe: the second frame now and then, never in step.
-    const frame = sprite.frames && Math.sin(time * 1.3 + p.at[0] * 3 + p.at[1]) > 0.97 ? 1 : 0;
-    out.push({ id: p.id, kind: p.kind, sprite, x: p.at[0] + 0.5, y: p.at[1] + 0.5, z: p.perch ?? sprite.lift ?? 0, frame, person: true });
+    // Standing pose with the occasional blink.
+    const pose = Math.sin(time * 1.3 + p.at[0] * 3 + p.at[1]) > 0.99 ? sprite.blink : sprite.tex;
+    out.push({ id: p.id, kind: p.kind, sprite, x: p.at[0] + 0.5, y: p.at[1] + 0.5, z: p.perch ?? sprite.lift ?? 0, pose, person: true });
   }
   return out;
 }

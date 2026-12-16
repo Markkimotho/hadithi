@@ -4,7 +4,7 @@ Open **Settings** from the title screen.
 
 ## Sound
 
-- **Sound effects**: dice, discoveries, interruptions. Off until you turn it on.
+- **Sound effects**: footsteps, dice, discoveries, interruptions. Off until you turn it on.
 - **Ambience**: rain, sea, market and night, made live as you play. There are no recordings.
 - **Volume**.
 
@@ -13,7 +13,7 @@ Press **S** on the title screen to turn all sound on or off.
 ## Comfort
 
 - **Physical trials**: on, you play leaps, climbs and arguments by hand. Off, seeded dice decide at the same odds. Either way, failing moves the story on.
-- **Scene motion**: weather, camera sway, shake and screen effects. It starts off if your device asks for reduced motion.
+- **Scene motion**: walking characters, animated covers, weather, camera sway, shake and screen effects. It starts off if your device asks for reduced motion.
 - **Story text size**: standard, large or larger.
 - **Storyteller's grace**: new journeys get +2 on every trial's odds. It is shown in every roll.
 - **Carry echoes**: new journeys remember what earlier endings taught you.

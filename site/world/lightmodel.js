@@ -4,7 +4,7 @@ import { lightFor } from "./ray/cast.js";
 /** Weather changes the light: storms darken, mist thickens the fog. */
 export function lightModel(atmosphere) {
   const base = lightFor(atmosphere.light);
-  const m = { ...base, fog: [...base.fog], tint: [...base.tint] };
+  const m = { ...base, submerged: atmosphere.light === "deep", fog: [...base.fog], tint: [...base.tint] };
   if (atmosphere.weather === "storm" || atmosphere.weather === "rain") {
     m.day *= 0.62;
     m.density += 0.03;

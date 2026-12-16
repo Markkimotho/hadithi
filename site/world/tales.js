@@ -7,6 +7,8 @@
 // they trail the hero from scene to scene, and their standing figure in the
 // scene where they joined steps aside.
 export const TALE_WORLD = {
+  heart: { hero: "keema", eye: 0.95, followers: [] },
+  sky: { hero: "moon", eye: 1.58, followers: [] },
   wisdom: { hero: "kweku", eye: 1.35, followers: [] },
   tide: { hero: "urashima", eye: 1.58, followers: [] },
   orchestra: {

@@ -29,7 +29,8 @@ const action = (game, id) => game.availableActions().find((a) => a.id === id);
 // ── Content ──────────────────────────────────────────────────────────────
 
 test("every tale validates and meets the anthology's scope targets", () => {
-  assert.equal(episodes.length, 4);
+  assert.equal(episodes.length, 6);
+  assert.deepEqual(episodes.slice(0,3).map(ep => ep.region), ["Africa","Africa","Africa"]);
   assert.deepEqual(regions, ["Africa", "Asia", "Europe", "Middle East"]);
   for (const ep of episodes) {
     assert.deepEqual(validateEpisode(ep), [], ep.id);

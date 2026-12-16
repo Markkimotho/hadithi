@@ -5,10 +5,10 @@
 //
 // One frame:
 //   input → turn and intent → Planck step (fixed 60 Hz) → people, companions
-//   and loose things move → raycast render (ray/render.js) into a low-res
-//   buffer → hands → the buffer is scaled up, pixel-sharp, to fill the screen.
+//   and loose things move → raycast render (ray/render.js) into an adaptive
+//   buffer → hands → the buffer is scaled with crisp pixel edges.
 import { createPhysics } from "./physics.js";
-import { blockedTiles, findPath, spawnFor, walkable } from "./layout.js";
+import { findPath, spawnFor, tileAt, walkable } from "./layout.js";
 import { createInput, TURN_SPEED } from "./input.js";
 import { heroOf, eyeOf, followersOf, TALE_WORLD } from "./tales.js";
 import { playTrial } from "./trials/stage.js";
@@ -20,12 +20,14 @@ import { lightModel } from "./lightmodel.js";
 import { buildLevel, worldArtFor } from "./ray/scene.js";
 import { createTarget, prepareLevel, renderFrame, vignette, blit } from "./ray/render.js";
 import { sceneLights, facingFrom, spriteKey } from "./ray/things.js";
-import { handFor, glintSprite, portraitOf } from "./ray/sprites.js";
+import { walkingGrid, wander, follow, syncWalker, poseFor } from "./walkers.js";
+import { landscape, foliageFor } from "./ray/landscape.js";
+import { handFor, portraitOf } from "./ray/sprites.js";
 
 /** How the hero acts each kind of story action out before the story answers. */
 const GESTURE = { INSPECT: "kneel", USE_ITEM: "kneel", TAKE_ITEM: "reach", TALK: "talk", BARGAIN: "talk", CHOOSE: "talk", SOLVE: "reach", WAIT: "kneel" };
 /** Frame heights the renderer steps between to hold its frame rate. */
-const QUALITY = [360, 300, 250, 210];
+const QUALITY = [720, 600, 480, 400, 320];
 /** Weather the renderer draws as fog, not as a layer over the view. */
 export const FOGGED = new Set(["mist", "dust"]);
 /** How close something must be to act on it. */
@@ -59,7 +61,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     angle: 0,
     path: [],
     dispatching: false,
-    quality: 0,
+    quality: 1,
     frameMs: [],
     fx: [],
     tickers: new Set(),
@@ -82,23 +84,17 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
       if (w.destroyed) return;
       w.planck = planck;
       // Let the loading line paint before the art is painted.
-      requestAnimationFrame(() => {
-        try {
-          start();
-        } catch (error) {
-          onError(error);
-        }
-      });
+      requestAnimationFrame(() => start().catch(error => !w.destroyed && onError(error)));
     })
     .catch((error) => !w.destroyed && onError(error));
 
-  function start() {
+  async function start() {
     if (w.destroyed) return;
     w.tale = w.snapshot?.tale ?? "wisdom";
     const followers = (TALE_WORLD[w.tale]?.followers ?? []).map((f) => f.kind);
     w.art = worldArtFor(w.tale, Object.values(layoutsFor(w.tale)), followers);
+    w.art.panorama = landscape(w.tale);
     w.hand = handFor(w.tale, heroOf(w.tale));
-    w.glints = { open: glintSprite([243, 220, 154]), remembered: glintSprite([159, 192, 200]), shut: glintSprite([140, 128, 110]) };
     w.eye = eyeOf(w.tale);
     input = createInput(root, view, {
       interact: () => interact(),
@@ -114,6 +110,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     resize();
     w.ready = true;
     setSnapshot(w.snapshot);
+    if (w.phys) draw();
     stage.querySelector(".world-loading")?.remove();
     stage.dataset.ready = "true";
     events.onReady?.();
@@ -125,7 +122,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     const cw = stage.clientWidth || 800,
       ch = stage.clientHeight || 600;
     const H = Math.min(QUALITY[w.quality], Math.max(160, Math.round(ch)));
-    const W = Math.max(160, Math.min(760, Math.round((H * cw) / ch)));
+    const W = Math.max(160, Math.min(1440, Math.round((H * cw) / ch)));
     if (target && target.w === W && target.h === H) return sizeOverlay();
     target = createTarget(W, H);
     view.width = W;
@@ -161,9 +158,16 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     // Some people are only there once the story has brought them; companions
     // who have joined walk with you instead of standing where you met them.
     const joined = new Set(followersOf(w.tale, v.flags).map((f) => f.kind));
-    for (const person of w.people) person.present = (!person.source.when || v.flags[person.source.when]) && !joined.has(person.source.kind);
+    for (const person of w.people) {
+      person.present = Boolean(!person.source.when || v.flags[person.source.when]) && !joined.has(person.source.kind);
+      w.phys.setPresent(person.source, person.present);
+      person.body?.setActive(person.present);
+    }
+    const people = w.people.filter(p => p.present).map(p => p.source);
+    w.grid = walkingGrid({ ...w.layout, people }, w.level);
     syncFollowers(v);
     w.light = lightModel(v.atmosphere);
+    if (w.tale === "heart") w.light.fog = [106,183,194];
     w.lamps = sceneLights(w.level, layout, w.light);
     stage.dataset.scene = v.scene;
     events.onPlaces(places());
@@ -176,10 +180,12 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     w.layout = layout;
     w.level = buildLevel(layout);
     w.prepared = prepareLevel(w.level, w.art);
+    w.foliage = foliageFor(w.current.ground, w.art);
     const spawn = spawnFor(layout, from);
     w.phys = createPhysics(w.planck, layout, spawn);
     w.remainder = 0;
-    w.angle = facingFrom(layout, spawn);
+    w.angle = ["sky", "heart"].includes(w.tale) ? -Math.PI / 2 : facingFrom(layout, spawn);
+    if (w.tale === "wisdom" && w.current.ground === "courtyard" && !from) w.angle = Math.atan2(5 - spawn[1], 12 - spawn[0]);
     w.statics = w.level.things.map((t) => ({ ...t, sprite: w.art.sprites.get(spriteKey(t.kind, t.tint)) })).filter((t) => t.sprite);
     w.people = layout.people.map((p) => ({
       source: p,
@@ -189,9 +195,9 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
       x: p.at[0] + 0.5,
       y: p.at[1] + 0.5,
       home: [...p.at],
-      goal: null,
+      body: p.wander && !p.perch ? w.phys.addWalker({ x: p.at[0] + 0.5, y: p.at[1] + 0.5 }, p.kind === "hen" ? 0.2 : 0.26) : null,
       walked: 0,
-      next: 1 + Math.random() * 2,
+      next: p.patrol ? 0.15 : Math.random() * 1.2,
       present: true,
       flip: false,
     }));
@@ -203,10 +209,28 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   /** Companions trail the hero along the path he actually walked. */
   function syncFollowers(v) {
     const want = followersOf(w.tale, v.flags).map((f) => f.kind);
+    for (const f of w.followers) if (!want.includes(f.kind)) w.phys.world.destroyBody(f.body);
     w.followers = w.followers.filter((f) => want.includes(f.kind));
     const at = w.phys.player.getPosition();
-    for (const kind of want)
-      if (!w.followers.some((f) => f.kind === kind)) w.followers.push({ kind, sprite: w.art.sprites.get(kind), x: at.x, y: at.y, walked: 0, flip: false });
+    for (const kind of want) {
+      if (w.followers.some((f) => f.kind === kind)) continue;
+      // Spawn on a free neighbouring tile, behind the player if possible.
+      const choices = [];
+      for (let y = -3; y <= 3; y++)
+        for (let x = -3; x <= 3; x++) {
+          const cell = [Math.floor(at.x) + x, Math.floor(at.y) + y];
+          if (walkable(w.layout, ...cell, w.grid.blocked))
+            choices.push({ cell, cost: Math.hypot(x, y) + 0.35 * (x * Math.cos(w.angle) + y * Math.sin(w.angle)) });
+        }
+      for (const { cell } of choices.sort((a, b) => a.cost - b.cost)) {
+        if (!findPath(w.layout, w.phys.tile(), cell, w.grid.blocked)) continue;
+        const pos = { x: cell[0] + 0.5, y: cell[1] + 0.5 };
+        const body = w.phys.addWalker(pos, 0.23);
+        if (!body) continue;
+        w.followers.push({ kind, sprite: w.art.sprites.get(kind), ...pos, body, walked: 0 });
+        break;
+      }
+    }
   }
 
   function places() {
@@ -284,7 +308,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     const place = id ? places().find((p) => p.actions.some((a) => a.id === id)) : nearby()[0];
     if (!place) return false;
     const enabled = place.actions.filter((a) => a.enabled);
-    if (!id && enabled.length > 1) {
+    if (!id && place.actions.length > 1 && enabled.length) {
       events.onConverse(place);
       return true;
     }
@@ -314,13 +338,13 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   function lift() {
     if (paused() || busy()) return;
     cancelRoute();
-    if (w.phys.carrying) w.phys.throw(facing(), 0);
+    if (w.phys.carrying) { if (!w.phys.throw(facing(), 0)) events.onMessage("Make room to put it down."); }
     else w.phys.lift();
     refreshPrompt();
   }
   function toss() {
     if (paused() || busy()) return;
-    w.phys.throw(facing());
+    if (w.phys.carrying && !w.phys.throw(facing())) events.onMessage("There’s no room to throw here.");
     refreshPrompt();
   }
   const facing = () => ({ x: Math.cos(w.angle), y: Math.sin(w.angle) });
@@ -336,7 +360,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     for (const place of places()) {
       const s = standing(place);
       const foot = projectPoint(cam, place.at[0] + 0.5, place.at[1] + 0.5, s.z, target.w, target.h, { eye: w.eye });
-      if (!foot) continue;
+      if (!foot || foot.depth > target.zbuf[Math.floor(sx)]) continue;
       const half = Math.max(0.5 * foot.scale, target.w * 0.05);
       const top = foot.y - (s.h + 0.4) * foot.scale;
       if (sx >= foot.x - half && sx <= foot.x + half && sy >= top && sy <= foot.y + target.h * 0.04 && (!best || foot.depth < best.depth))
@@ -349,11 +373,14 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
 
   // ── Walking a route ────────────────────────────────────────────────────
   function obstacles() {
-    const blocked = blockedTiles(w.layout);
+    const blocked = new Set(w.grid.blocked);
     for (const p of w.phys.props) {
       if (p.carried || !p.body.isActive()) continue;
       const at = p.body.getPosition();
       blocked.add(`${Math.floor(at.x)},${Math.floor(at.y)}`);
+    }
+    for (const person of w.people) {
+      if (person.present && person.body) blocked.add(`${Math.floor(person.x)},${Math.floor(person.y)}`);
     }
     const [x, y] = w.phys.tile();
     blocked.delete(`${x},${y}`);
@@ -364,6 +391,10 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     cancelRoute();
     w.routeGoal = goal;
     const blocked = obstacles();
+    // A passing walker may briefly cover the destination. An exit still
+    // needs the player to cross its tile, not stop one cell short.
+    if (w.people.some(p => p.body && Math.floor(p.x) === goal[0] && Math.floor(p.y) === goal[1]))
+      blocked.delete(goal.join(","));
     let path = findPath(w.layout, w.phys.tile(), goal, blocked);
     if (!path && nearest)
       for (let radius = 1; radius <= 8 && !path; radius++)
@@ -428,7 +459,7 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   /** At a place after walking there: act on it, or open its conversation. */
   function interactAt(place) {
     const enabled = place.actions.filter((a) => a.enabled);
-    if (enabled.length > 1) {
+    if (place.actions.length > 1 && enabled.length) {
       events.onConverse(place);
       return true;
     }
@@ -475,7 +506,11 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   function frame(now) {
     if (w.destroyed) return;
     raf = requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000);
+    // Preserve input and physics time on slower devices. Still views can
+    // refresh less often while reading, and dialogs freeze the scene.
+    if (w.lastCam && paused() && !w.tickers.size && !w.path.length) { last = now; return; }
+    if (!w.moving && !w.path.length && !w.faceTo && !w.tickers.size && now - last < 28) return;
+    const dt = Math.min(0.08, (now - last) / 1000);
     last = now;
     if (!w.phys || !target) return;
     w.time += dt;
@@ -533,13 +568,16 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
       moveY = 0;
     }
     w.phys.setIntent(moveX, moveY, run);
-    if (!halted || w.trialPress) w.remainder = w.phys.advance(dt, w.remainder);
+    if (!halted || w.trialPress) w.remainder = w.phys.advance(dt, w.remainder, steerActors, syncActors);
     const v = w.phys.player.getLinearVelocity();
     const speed = Math.hypot(v.x, v.y);
+    const step = Math.floor(w.bob / Math.PI);
     w.bob += speed * dt * 2.1;
+    if (!halted && speed > 0.4 && Math.floor(w.bob / Math.PI) !== step) {
+      events.onStep?.(tileAt(w.layout, ...w.phys.tile()).step);
+    }
     w.moving = speed > 0.25;
-    updatePeople(dt);
-    followTrail(dt);
+
     const happened = w.phys.events.splice(0);
     for (const e of happened) {
       if (e.type === "crack") {
@@ -600,40 +638,18 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     }
   }
 
-  /** People stand and breathe, or wander their few steps; animals peck about. */
-  function updatePeople(dt) {
-    if (!w.motion) return;
+  function steerActors(dt) {
     for (const person of w.people) {
-      const r = person.source.wander;
-      if (!r || !person.present) continue;
-      if (!person.goal) {
-        person.next -= dt;
-        if (person.next > 0) continue;
-        person.next = 1.6 + Math.random() * 2.4;
-        const [hx, hy] = person.home;
-        for (let i = 0; i < 6; i++) {
-          const tx = hx + Math.round((Math.random() * 2 - 1) * r),
-            ty = hy + Math.round((Math.random() * 2 - 1) * r);
-          if (walkable(w.layout, tx, ty)) {
-            person.goal = { x: tx + 0.5, y: ty + 0.5 };
-            break;
-          }
-        }
-        continue;
-      }
-      const dx = person.goal.x - person.x,
-        dy = person.goal.y - person.y;
-      const d = Math.hypot(dx, dy);
-      const step = Math.min(d, (person.sprite.animal ? 1.1 : 0.8) * dt);
-      if (d < 0.02) {
-        person.goal = null;
-        continue;
-      }
-      person.x += (dx / d) * step;
-      person.y += (dy / d) * step;
-      person.walked += step;
-      person.heading = { x: dx / d, y: dy / d };
+      if (!person.source.wander) continue;
+      if (w.motion) wander(w.grid, person, dt);
+      else person.body?.setLinearVelocity({ x: 0, y: 0 });
     }
+    followTrail(dt);
+  }
+
+  function syncActors(dt) {
+    for (const actor of w.people) syncWalker(actor, dt);
+    for (const follower of w.followers) syncWalker(follower, dt);
   }
 
   function followTrail(dt) {
@@ -647,13 +663,8 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
       let goal = w.trail[Math.min(w.trail.length - 1, (i + 1) * 9)] ?? head;
       if (Math.hypot(goal.x - head.x, goal.y - head.y) < 0.75 * (i + 1))
         goal = { x: head.x + back.x * 0.85 * (i + 1) + (i % 2 ? 0.25 : -0.25), y: head.y + back.y * 0.85 * (i + 1) };
-      const dx = goal.x - f.x,
-        dy = goal.y - f.y;
-      const k = Math.min(1, dt * 10);
-      f.x += dx * k;
-      f.y += dy * k;
-      f.walked += Math.hypot(dx, dy) * k;
-      if (Math.hypot(dx, dy) > 0.01) f.heading = { x: dx, y: dy };
+      if (!walkable(w.layout, Math.floor(goal.x), Math.floor(goal.y), w.grid.blocked)) goal = w.trail[Math.min(w.trail.length - 1, (i + 1) * 9)];
+      follow(w.grid, f, goal, dt);
     });
   }
 
@@ -679,20 +690,22 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   function things(cam) {
     const v = w.current.view;
     const taken = new Set(v.taken);
-    const list = [];
-    for (const t of w.statics) if (!taken.has(t.item)) list.push({ sprite: t.sprite, x: t.x, y: t.y, z: t.sprite.lift ?? 0, frame: 0 });
-    const right = { x: -cam.dirY, y: cam.dirX };
-    const facingFrame = (who) => (who.sprite.frames ? (w.motion ? Math.floor(who.walked * 5) % 4 : 0) : 0);
-    for (const person of w.people) {
-      if (!person.present || !person.sprite) continue;
-      const flip = person.sprite.side && person.heading ? person.heading.x * right.x + person.heading.y * right.y < 0 : false;
-      const breath = !person.goal && person.sprite.frames && w.motion && Math.sin(w.time * 1.3 + person.home[0] * 3 + person.home[1]) > 0.985 ? 1 : null;
-      list.push({ sprite: person.sprite, x: person.x, y: person.y, z: person.source.perch ?? person.sprite.lift ?? 0, frame: breath ?? (person.goal ? facingFrame(person) : 0), flip, highlight: w.aim === person.id });
-    }
-    for (const f of w.followers) {
-      if (!f.sprite) continue;
-      const flip = f.heading ? f.heading.x * right.x + f.heading.y * right.y < 0 : false;
-      list.push({ sprite: f.sprite, x: f.x, y: f.y, z: 0, frame: facingFrame(f), flip });
+    const list = [...w.foliage];
+    for (const t of w.statics)
+      if (!taken.has(t.item))
+        list.push({
+          sprite: t.sprite,
+          x: t.x,
+          y: t.y,
+          z: t.sprite.lift ?? 0,
+          frame: w.motion && t.sprite.frames ? Math.floor(w.time * 10) % t.sprite.frames.length : 0,
+        });
+    for (const person of [...w.people, ...w.followers]) {
+      if (person.present === false || !person.sprite) continue;
+      const pose = poseFor(person, cam, w.motion, w.time);
+      person.frame = pose.frame;
+      person.facing = pose.facing;
+      list.push({ sprite: person.sprite, x: person.x, y: person.y, ...pose, highlight: Boolean(person.id && w.aim === person.id) });
     }
     for (const prop of w.phys.props) {
       if (prop.carried || taken.has(prop.source.item ?? prop.kind)) continue;
@@ -700,16 +713,6 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
       if (!sprite) continue;
       const at = prop.body.getPosition();
       list.push({ sprite, x: at.x, y: at.y, z: prop.z * 0.6, frame: 0, glow: prop.cracked ? 0 : 0, highlight: w.phys.liftable() === prop });
-    }
-    // A glint over everything you can look at, take or talk to.
-    for (const place of places()) {
-      if (place.exit) continue;
-      const enabled = place.actions.some((a) => a.enabled);
-      const remembered = place.actions.some((a) => a.remembered);
-      const s = standing(place);
-      const bob = w.motion ? Math.sin(w.time * 3 + place.at[0]) * 0.06 : 0;
-      const glint = remembered ? w.glints.remembered : enabled ? w.glints.open : w.glints.shut;
-      list.push({ sprite: glint, x: place.at[0] + 0.5, y: place.at[1] + 0.5, z: s.z + s.h + 0.35 + bob, frame: 0, shadow: false });
     }
     return list;
   }
@@ -732,15 +735,16 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   function drawHands(fx) {
     const H = target.h,
       W = target.w;
-    const size = Math.min(H * 0.4, W * 0.42);
+    const size = Math.min(H * 0.36, W * 0.4);
     const sway = w.motion && w.moving ? Math.sin(w.bob) * size * 0.05 : 0;
     const lift = w.motion && w.moving ? Math.abs(Math.cos(w.bob)) * size * 0.05 : 0;
     const raise = fx.hands * size;
     const k = Math.min(1.15, 0.3 + w.light.day * 0.75 + w.light.torch * 0.45);
     const mul = [k * w.light.tint[0] * 0.95 + 0.05, k * w.light.tint[1] * 0.95 + 0.05, k * w.light.tint[2] * 0.95 + 0.05];
     const carrying = w.phys.carrying;
-    const inward = carrying ? size * 0.22 : 0;
-    const y = H - size * 0.82 + lift - raise - (carrying ? size * 0.3 : 0);
+    // Hands rest below the sight line until the player reaches for something.
+    const inward = carrying ? size * 0.19 : -size * 0.22;
+    const y = H - size * (carrying ? 0.8 : 0.46) + lift - Math.min(raise, size*0.32);
     if (carrying) {
       const sprite = w.art.sprites.get(spriteKey(carrying.kind, carrying.source.tint));
       if (sprite) blit(target, sprite.tex, W / 2 - size * 0.55 + sway, y - size * 0.35, size * 1.1, size * 1.1, { mul });
@@ -752,14 +756,14 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
   /** Drop to a smaller frame when drawing is slow, and climb back when it is quick. */
   function govern(ms) {
     w.frameMs.push(ms);
-    if (w.frameMs.length < 40) return;
+    if (w.frameMs.length < 24) return;
     const avg = w.frameMs.reduce((a, b) => a + b, 0) / w.frameMs.length;
     w.frameMs = [];
     w.avgMs = avg;
-    if (avg > 12 && w.quality < QUALITY.length - 1) {
+    if (avg > 18 && w.quality < QUALITY.length - 1) {
       w.quality++;
       resize();
-    } else if (avg < 4 && w.quality > 0) {
+    } else if (avg < 9 && w.quality > 0) {
       w.quality--;
       resize();
     }
@@ -863,6 +867,13 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
       w.dispatching = false;
     },
     project,
+    marker(place) {
+      const s = standing(place);
+      const p = project(place.at, s.z+s.h+0.35);
+      if (!p || p.depth < 0.45) return null;
+      const col = Math.floor(p.x * target.w / stage.clientWidth);
+      return p.depth < target.zbuf[col] ? p : null;
+    },
     heroScreen: () => ({ x: stage.clientWidth / 2, y: stage.clientHeight * 0.4 }),
     flyToBag,
     /** The map, the hero and what to mark, for the minimap. */
@@ -886,7 +897,8 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
         aim: w.aim,
         near: w.near?.id ?? null,
         frame: { width: target.w, height: target.h, ms: w.avgMs ?? null, things: w.stats?.things ?? 0, walls: w.stats?.wallColumns ?? 0 },
-        art: { walls: w.art.walls.size, floors: w.art.floors.size, sprites: w.art.sprites.size, hero: heroOf(w.tale), hands: Boolean(w.hand) },
+        art: { walls: w.art.walls.size, floors: w.art.floors.size, sprites: w.art.sprites.size, hero: heroOf(w.tale), hands: Boolean(w.hand), animated: [...w.art.sprites.values()].filter(s => s.frames).length },
+        actors: [...w.people, ...w.followers].map(({id,kind,x,y,moving,walked,frame,facing})=>({id,kind,x,y,moving,walked,frame,facing})),
         places: places().map((pl) => pl.id),
         trial: w.trialInfo?.() ?? null,
         props: w.phys.props.map((prop) => ({ id: prop.id, x: prop.body.getPosition().x, y: prop.body.getPosition().y, cracked: prop.cracked, carried: prop.carried })),

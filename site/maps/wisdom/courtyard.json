@@ -983,8 +983,8 @@
           "id": 24,
           "name": "hen",
           "type": "person",
-          "x": 560,
-          "y": 432,
+          "x": 432,
+          "y": 240,
           "width": 32,
           "height": 32,
           "point": true,
@@ -1030,6 +1030,104 @@
               "name": "wander",
               "type": "float",
               "value": 3
+            }
+          ]
+        },
+        {
+          "id": 26,
+          "name": "weaver",
+          "type": "person",
+          "x": 336,
+          "y": 208,
+          "width": 32,
+          "height": 32,
+          "point": true,
+          "properties": [
+            {
+              "name": "id",
+              "type": "string",
+              "value": "\"weaver\""
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "value": "\"villager\""
+            },
+            {
+              "name": "wander",
+              "type": "string",
+              "value": "6"
+            },
+            {
+              "name": "patrol",
+              "type": "string",
+              "value": "[[16,6],[17,9],[16,6],[10,6],[9,8],[10,6]]"
+            }
+          ]
+        },
+        {
+          "id": 27,
+          "name": "palmtree",
+          "type": "prop",
+          "x": 336,
+          "y": 144,
+          "width": 32,
+          "height": 32,
+          "point": true,
+          "properties": [
+            {
+              "name": "kind",
+              "type": "string",
+              "value": "\"palmtree\""
+            },
+            {
+              "name": "block",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": 28,
+          "name": "palmtree",
+          "type": "prop",
+          "x": 560,
+          "y": 144,
+          "width": 32,
+          "height": 32,
+          "point": true,
+          "properties": [
+            {
+              "name": "kind",
+              "type": "string",
+              "value": "\"palmtree\""
+            },
+            {
+              "name": "block",
+              "type": "bool",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": 29,
+          "name": "palmtree",
+          "type": "prop",
+          "x": 624,
+          "y": 464,
+          "width": 32,
+          "height": 32,
+          "point": true,
+          "properties": [
+            {
+              "name": "kind",
+              "type": "string",
+              "value": "\"palmtree\""
+            },
+            {
+              "name": "block",
+              "type": "bool",
+              "value": true
             }
           ]
         }

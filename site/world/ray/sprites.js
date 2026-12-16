@@ -1,17 +1,16 @@
+import {palm} from "./palm.js";
 // People, animals and things, painted in code as billboards for the
 // first-person world. Each sprite is a texture plus its size in the world:
 //
 //   { tex, frames: [tex, ...], w, h, emit, side }
 //
-// w and h are metres; the renderer stands the sprite on the floor at its
-// place. frames (people and animals) are idle, step, idle, step mirrored, so
-// anyone walking moves their legs. emit (0..1) is how much the thing glows on
-// its own (fires, lanterns). side marks animals painted side-on, which the
-// renderer mirrors to face the way they walk.
+// Heights and widths are in metres. Walking loops use eight steps, with
+// idle poses stored separately. People have front, side and rear poses.
 //
 // Every kind in every map has a painter here; test/ray-art.test.js and
 // scripts/art-check.mjs fail if one is missing or paints nothing.
 import { texture, rect, ellipse, polygon, line, plot, rgb, mix, shade, outline, mirror, random } from "./paint.js";
+import { CYCLE, humanFrame } from "./actors.js";
 import { paletteOf } from "./textures.js";
 import { hash32 } from "../../engine/rng.js";
 
@@ -24,6 +23,7 @@ const P = (pal, key) => rgb(pal[key]);
  * pattern: kente, stripe, kimono or plain. carry: what is in their hands.
  */
 export const PEOPLE = {
+  sun: { sun: true, robe: "cloth2", head: "short", trim: "accent" },
   kweku: { robe: "cloth3", trim: "cloth2", head: "short", pattern: "plain", scale: 0.86 },
   anansi: { robe: "cloth", trim: "cloth2", head: "short", pattern: "kente", spider: true, thin: true },
   elder: { robe: "cloth2", trim: "cloth", head: "short", hair: "#d8d0c4", beard: "#e4ddd2", pattern: "kente", carry: "staff", stoop: true },
@@ -51,176 +51,80 @@ export const PEOPLE = {
   wife: { robe: "cloth", trim: "cloth3", head: "wrap", wrap: "cloth2", pattern: "stripe", woman: true },
 };
 
-function humanFrame(pal, look, step, seed) {
-  const t = texture(64, 128);
-  const r = random(seed);
-  const s = look.scale ?? 1;
-  const color = (key, fallback) => rgb(pal[key] ?? key ?? fallback);
-  const skin = P(pal, r() > 0.5 ? "skin" : "skinLight");
-  const robe = color(look.robe),
-    trim = color(look.trim);
-  // Figure metrics in pixels, scaled about the feet.
-  const foot = 126,
-    cx = 32;
-  const H = 118 * s;
-  const headR = 7.5 * (s < 0.8 ? 1.15 : 1);
-  const headY = foot - H + headR + (look.stoop ? 3 : 0);
-  const shoulder = headY + headR + 4;
-  const hip = foot - H * 0.42;
-  const halfW = (look.stout ? 13 : look.thin ? 8 : 10.5) * Math.max(0.75, s);
-  const lean = look.stoop ? 2 : 0;
-  // Legs, with a stride on step frames.
-  const stride = step * 5 * s;
-  const legC = shade(skin, 0.86);
-  line(t, cx - 4, hip, cx - 4 - stride, foot - 2, 5 * s + 1, legC);
-  line(t, cx + 4, hip, cx + 4 + stride, foot - 2, 5 * s + 1, legC);
-  ellipse(t, cx - 4 - stride - 1, foot - 1.5, 4 * s + 1, 2, shade(P(pal, "ink"), 1.4));
-  ellipse(t, cx + 4 + stride + 1, foot - 1.5, 4 * s + 1, 2, shade(P(pal, "ink"), 1.4));
-  // Robe: wider at the hem for women and long robes; a tunic otherwise.
-  const hem = look.woman || look.pattern === "kimono" || look.tall ? foot - 8 : hip + 10;
-  const hemHalf = halfW + (look.woman || look.pattern === "kimono" ? 4 : 1);
-  const body = [
-    [cx - halfW + lean, shoulder],
-    [cx + halfW + lean, shoulder],
-    [cx + hemHalf, hem],
-    [cx - hemHalf, hem],
-  ];
-  polygon(t, body, robe);
-  // Cloth pattern.
-  for (let y = Math.ceil(shoulder); y < hem; y++)
-    for (let x = cx - hemHalf; x <= cx + hemHalf; x++) {
-      const i = (y * 64 + (x | 0)) | 0;
-      if (t.data[i] >>> 24 < 128) continue;
-      const u = x - cx,
-        v = y - shoulder;
-      let c = null;
-      if (look.pattern === "kente" && ((Math.floor(v / 5) + Math.floor((u + 32) / 5)) % 2 === 0)) c = (Math.floor(v / 10) % 2 ? trim : P(pal, "accent"));
-      if (look.pattern === "stripe" && Math.floor((u + 32) / 3) % 3 === 0) c = trim;
-      if (look.pattern === "kimono" && Math.abs(u - (v * 0.35 - 3)) < 2 && v < 26) c = trim;
-      if (c) plot(t, x, y, c);
-      // Soft light from the upper left.
-      if (u < -halfW * 0.4) plot(t, x, y, [255, 255, 255], 0.06);
-      if (u > halfW * 0.5) plot(t, x, y, [0, 0, 0], 0.12);
-    }
-  if (look.layers) polygon(t, [[cx - hemHalf - 2, hem - 16], [cx + hemHalf + 2, hem - 16], [cx + hemHalf + 3, hem + 2], [cx - hemHalf - 3, hem + 2]], trim);
-  if (look.apron) rect(t, cx - halfW + 3, hip - 14, halfW * 2 - 6, 26, rgb(look.apron));
-  if (look.bare) polygon(t, [[cx - halfW, shoulder], [cx - 2, shoulder], [cx - 2, shoulder + 14], [cx - halfW, shoulder + 12]], skin);
-  // Sash.
-  rect(t, cx - halfW + 1, hip - 4, halfW * 2 - 2, 3, trim);
-  // Arms swing against the legs.
-  const swing = -step * 4 * s;
-  const armL = [cx - halfW - 1 + lean, shoulder + 2],
-    armR = [cx + halfW + 1 + lean, shoulder + 2];
-  const handL = [armL[0] - 3 + swing, hip + 4],
-    handR = [armR[0] + 3 - swing, hip + 4];
-  if (look.carry === "bundle") {
-    handL[1] = headY - 6;
-    handR[1] = headY - 6;
-    handL[0] = cx - 10;
-    handR[0] = cx + 10;
-  }
-  line(t, ...armL, ...handL, 4.5 * s + 0.5, robe);
-  line(t, ...armR, ...handR, 4.5 * s + 0.5, robe);
-  ellipse(t, ...handL, 2.4, 2.4, skin);
-  ellipse(t, ...handR, 2.4, 2.4, skin);
-  if (look.spider) {
-    // Anansi's other arms: thin, many-jointed, never quite still.
-    for (const side of [-1, 1])
-      for (let k = 0; k < 2; k++) {
-        const ex = cx + side * (halfW + 10 + k * 4),
-          ey = shoulder + 10 + k * 10 + step * side * 2;
-        line(t, cx + side * halfW, shoulder + 6 + k * 8, ex, ey - 8, 2, P(pal, "ink"));
-        line(t, ex, ey - 8, ex + side * 3, ey + 6, 2, P(pal, "ink"));
-      }
-  }
-  // Head and face.
-  line(t, cx + lean, shoulder - 4, cx + lean, shoulder + 1, 5, skin);
-  ellipse(t, cx + lean, headY, headR, headR + 0.6, skin, { light: 0.35 });
-  const eyeY = headY + 0.5;
-  plot(t, cx + lean - 3, eyeY, P(pal, "ink"));
-  plot(t, cx + lean + 3, eyeY, P(pal, "ink"));
-  plot(t, cx + lean - 3, eyeY - 1, P(pal, "ink"), 0.6);
-  plot(t, cx + lean + 3, eyeY - 1, P(pal, "ink"), 0.6);
-  line(t, cx + lean - 2, headY + 4.5, cx + lean + 2, headY + 4.5, 1, shade(skin, 0.6));
-  if (look.mask) rect(t, cx + lean - 7, eyeY - 2, 14, 4, [20, 18, 18]);
-  if (look.beard) polygon(t, [[cx + lean - 6, headY + 3], [cx + lean + 6, headY + 3], [cx + lean + 3, headY + 13], [cx + lean - 3, headY + 13]], rgb(look.beard));
-  const hair = rgb(look.hair ?? pal.hair);
-  const hx = cx + lean;
-  switch (look.head) {
-    case "short":
-      ellipse(t, hx, headY - headR * 0.55, headR, headR * 0.55, hair);
-      break;
-    case "wrap":
-      ellipse(t, hx, headY - headR * 0.7, headR + 2.5, headR * 0.75, color(look.wrap));
-      ellipse(t, hx + 3, headY - headR - 3, 5, 4, shade(color(look.wrap), 0.85));
-      break;
-    case "turban":
-      ellipse(t, hx, headY - headR * 0.75, headR + 3.5, headR * 0.95, color(look.turban));
-      for (let k = -2; k <= 2; k++) line(t, hx - headR - 2, headY - headR * 0.6 + k * 2, hx + headR + 2, headY - headR * 0.9 + k * 2, 0.8, shade(color(look.turban), 0.82));
-      break;
-    case "cap":
-      ellipse(t, hx, headY - headR * 0.6, headR + 0.5, headR * 0.6, color(look.cap));
-      break;
-    case "hood":
-      ellipse(t, hx, headY - 1, headR + 3.5, headR + 3, robe);
-      ellipse(t, hx, headY + 1, headR - 0.5, headR - 1, shade(skin, 0.55));
-      break;
-    case "kasa":
-      polygon(t, [[hx - 15, headY - 2], [hx + 15, headY - 2], [hx, headY - 14]], rgb("#c8a868"));
-      break;
-    case "long":
-      ellipse(t, hx, headY - headR * 0.5, headR + 1, headR * 0.65, hair);
-      rect(t, hx - headR - 1, headY - 2, 4, 34, hair);
-      rect(t, hx + headR - 3, headY - 2, 4, 34, hair);
-      break;
-    case "bun":
-      ellipse(t, hx, headY - headR * 0.55, headR, headR * 0.55, hair);
-      ellipse(t, hx, headY - headR - 3, 4.5, 4, hair);
-      line(t, hx - 6, headY - headR - 4, hx + 6, headY - headR - 2, 1, P(pal, "accent"));
-      break;
-  }
-  // What they hold.
-  const [hxR, hyR] = handR;
-  if (look.carry === "staff") line(t, hxR + 2, headY - 6, hxR + 3, foot, 2.4, P(pal, "wood"));
-  if (look.carry === "pole") line(t, hxR + 2, headY - 26, hxR + 4, foot, 2.2, mix(P(pal, "wood"), [230, 210, 160], 0.4));
-  if (look.carry === "rod") line(t, hxR, hyR, hxR + 14, headY - 20, 1.5, P(pal, "wood"));
-  if (look.carry === "clay") ellipse(t, hxR + 2, hyR - 2, 5, 5.5, mix(P(pal, "earth"), [200, 120, 80], 0.4), { light: 0.4 });
-  if (look.carry === "scroll") rect(t, hxR - 2, hyR - 6, 4, 11, rgb("#efe4c8"));
-  if (look.carry === "sack") ellipse(t, hxR + 4, hyR + 4, 7, 9, rgb("#8a7a5a"), { light: 0.3 });
-  if (look.carry === "bundle") rect(t, cx - 13, headY - headR - 9, 26, 7, P(pal, "wood"));
-  return outline(t, P(pal, "ink"), 0.75);
-}
-
 /** Size in metres of a person of this look. */
 const personHeight = (look) => 1.72 * (look.scale ?? 1) * (look.tall ? 1.05 : 1);
 
 // ── Animals ───────────────────────────────────────────────────────────────
-function bird(pal, kind, step) {
+function bird(pal, kind, step, phase = 0, peck = 0) {
   const t = texture(64, 64);
-  const look = {
-    hen: { body: "#e1c89c", wing: "#c8a878", comb: "#b83a2a", size: 1 },
-    rooster: { body: "#a8482a", wing: "#3a5a3a", comb: "#d23a2a", size: 1.15, tail: "#1e3a2e" },
-    bird: { body: "#3f4c5a", wing: "#2e3844", comb: null, size: 0.7 },
-    gull: { body: "#f0f0ea", wing: "#9aa0a6", comb: null, size: 0.9 },
-  }[kind];
-  const s = look.size;
-  const cy = 64 - 18 * s;
-  line(t, 30, cy + 8 * s, 30 - step * 2, 62, 1.6, rgb("#d8a040"));
-  line(t, 36, cy + 8 * s, 36 + step * 2, 62, 1.6, rgb("#d8a040"));
-  if (look.tail) polygon(t, [[16, cy - 14 * s], [24, cy], [12, cy + 2]], rgb(look.tail));
-  ellipse(t, 32, cy, 15 * s, 11 * s, rgb(look.body), { light: 0.4 });
-  ellipse(t, 29, cy + 1, 9 * s, 6 * s, rgb(look.wing));
-  ellipse(t, 44 * (1 - (1 - s) * 0.2), cy - 10 * s, 6 * s, 6 * s, rgb(look.body), { light: 0.3 });
-  polygon(t, [[49, cy - 11 * s], [55, cy - 9 * s], [49, cy - 7 * s]], rgb("#e0a33a"));
-  plot(t, 46, cy - 11 * s, [20, 16, 12]);
-  if (look.comb) {
-    ellipse(t, 43, cy - 17 * s, 4 * s, 2.5 * s, rgb(look.comb));
-    ellipse(t, 47, cy - 5 * s, 1.6, 2.4, rgb(look.comb));
+  const rooster = kind === "rooster",
+    chicken = rooster || kind === "hen";
+  const body = rgb(rooster ? "#ed7d27" : kind === "hen" ? "#fff0bc" : kind === "gull" ? "#ecf7fb" : "#565184");
+  const dark = rooster ? "#16354a" : kind === "hen" ? "#b4542a" : "#353356";
+  const gold = "#ffbd38",
+    red = "#ee372c";
+  const cy = 40 - Math.round(Math.abs(phase) * 2) + Math.round(peck * 2);
+  for (const sign of [-1, 1]) {
+    const x = 30 + sign * 3,
+      dx = Math.round(sign * 6 * step);
+    const y = 61 - Math.round(5 * Math.max(0, phase * sign));
+    const knee = x + Math.round(dx / 2) - 2;
+    line(t, x, cy + 6, knee, 54, 3, gold);
+    line(t, knee, 54, x + dx, y, 2, gold);
+    rect(t, x + dx - 1, y, 7, 2, gold);
   }
-  return outline(t, P(pal, "ink"), 0.7);
+  const tip = cy - 14 + (rooster ? -5 : 0) + Math.round(step * 3);
+  for (let i = 0; i < 3; i++) {
+    polygon(
+      t,
+      [
+        [20, cy + 6],
+        [5, tip + 4 * i],
+        [12, tip + 4 * i],
+        [29, cy - 2],
+      ],
+      i % 2 ? "#f09337" : dark,
+    );
+  }
+  ellipse(t, 29, cy, 17, 12, shade(body, 0.75));
+  ellipse(t, 30, cy - 2, 16, 11, body);
+  const hx = 42 + Math.round(step * 2 + peck * 9),
+    hy = cy - 13 + Math.round(peck * 26);
+  line(t, 36, cy, hx, hy, 14, body);
+  ellipse(t, hx, hy, 8, 8, body);
+  if (chicken) {
+    for (let i = -1; i <= 1; i++) ellipse(t, hx + i * 4, hy - 8 + Math.abs(i) * 2, 3, 4, red);
+    ellipse(t, hx + 4, hy + 7, 2, 4, "#c22c20");
+  }
+  polygon(
+    t,
+    [
+      [hx + 6, hy],
+      [hx + 13 - peck * 6, hy + 2 + peck * 6],
+      [hx + 6, hy + 5],
+    ],
+    gold,
+  );
+  rect(t, hx + 2, hy - 2, 3, 3, "#1b1521");
+  rect(t, hx + 2, hy - 2, 1, 1, "#ffffff");
+  const wing = chicken ? 0 : Math.round(phase * 12);
+  polygon(
+    t,
+    [
+      [12, cy - 6 + wing],
+      [30, cy - 8],
+      [37, cy],
+      [25, cy + 7],
+      [18, cy + 3],
+    ],
+    dark,
+  );
+  ellipse(t, 26, cy - 2 + wing / 2, 9, 5, shade(body, 0.91));
+  for (let i = 0; i < 3; i++) rect(t, 19 + i * 4, cy + wing / 2, 2, 3, dark);
+  return outline(t, "#28182a", 1);
 }
 
-function beast(pal, kind, step) {
+function beast(pal, kind, step, swing = 0) {
   const t = texture(64, 64);
   const look = {
     dog: { body: "#8a6a4a", belly: "#c8a880", h: 26, len: 20, ears: "flop", tail: "up" },
@@ -230,11 +134,23 @@ function beast(pal, kind, step) {
     donkey: { body: "#8a8478", belly: "#d4cec2", h: 40, len: 24, ears: "long", tail: "down" },
   }[kind];
   const ground = 62;
-  const back = ground - look.h;
+  const back = ground - look.h - Math.round(Math.abs(swing) * 1.5);
   const cx = 30;
   // Legs, front and back pairs out of phase.
-  for (const [x, phase] of [[cx - look.len + 4, 1], [cx - look.len + 8, -1], [cx + look.len - 6, -1], [cx + look.len - 2, 1]])
-    line(t, x, back + 8, x + step * phase * 3, ground, 3, shade(rgb(look.body), phase > 0 ? 0.8 : 1));
+  for (const [x, phase] of [
+    [cx - look.len + 4, 1],
+    [cx - look.len + 8, -1],
+    [cx + look.len - 6, -1],
+    [cx + look.len - 2, 1],
+  ]) {
+    const paw = x + step * phase * Math.min(6, look.h * 0.23);
+    const foot = ground - Math.max(0, swing * phase) * 5;
+    const knee = (x + paw) / 2 + (x < cx ? 2 : -2);
+    const color = shade(rgb(look.body), phase > 0 ? 0.72 : 1);
+    line(t, x, back + 6, knee, ground - look.h * 0.27, 4, color);
+    line(t, knee, ground - look.h * 0.27, paw, foot, 3, color);
+    rect(t, paw - 1, foot - 1, 5, 2, color);
+  }
   ellipse(t, cx, back + 6, look.len, look.h * 0.3, rgb(look.body), { light: 0.35 });
   ellipse(t, cx, back + 9, look.len * 0.8, look.h * 0.14, rgb(look.belly));
   const headX = cx + look.len + 5,
@@ -244,8 +160,24 @@ function beast(pal, kind, step) {
   ellipse(t, headX + 5, headY + 2, kind === "donkey" ? 5 : 3, 3, rgb(look.belly));
   plot(t, headX + 1, headY - 1, [16, 12, 10]);
   if (look.ears === "point") {
-    polygon(t, [[headX - 4, headY - 3], [headX - 2, headY - 10], [headX, headY - 4]], rgb(look.body));
-    polygon(t, [[headX + 1, headY - 4], [headX + 3, headY - 10], [headX + 5, headY - 3]], rgb(look.body));
+    polygon(
+      t,
+      [
+        [headX - 4, headY - 3],
+        [headX - 2, headY - 10],
+        [headX, headY - 4],
+      ],
+      rgb(look.body),
+    );
+    polygon(
+      t,
+      [
+        [headX + 1, headY - 4],
+        [headX + 3, headY - 10],
+        [headX + 5, headY - 3],
+      ],
+      rgb(look.body),
+    );
   } else if (look.ears === "flop") ellipse(t, headX - 3, headY + 1, 2.5, 5, shade(rgb(look.body), 0.7));
   else if (look.ears === "long") {
     line(t, headX - 3, headY - 4, headX - 7, headY - 18, 3, rgb(look.body));
@@ -267,8 +199,49 @@ function beast(pal, kind, step) {
 
 function sea(pal, kind, step) {
   const t = texture(64, 64);
-  if (kind === "turtle") {
-    for (const [x, y, sx] of [[14, 50, -1], [50, 50, 1], [18, 38, -1], [46, 38, 1]]) ellipse(t, x + step * sx, y, 6, 3.5, rgb("#7a9a6a"));
+  if (kind === "shark") {
+    polygon(
+      t,
+      [
+        [3, 41],
+        [4, 16 + step * 5],
+        [18, 41],
+        [2, 58 - step * 5],
+      ],
+      rgb("#335683"),
+    );
+    polygon(
+      t,
+      [
+        [20, 37],
+        [19, 10],
+        [39, 36],
+      ],
+      rgb("#405780"),
+    );
+    ellipse(t, 36, 41, 26, 13, rgb("#7297bd"), { light: 0.45 });
+    ellipse(t, 38, 47, 22, 5, rgb("#dee5e5"));
+    rect(t, 48, 36, 4, 4, "#182134");
+    plot(t, 49, 36, "#ffffff");
+    line(t, 47, 44, 60, 43, 2, "#2e2040");
+    for (let i = 0; i < 3; i++) line(t, 35 + i * 3, 38, 34 + i * 3, 43, 1, "#2b496b");
+    polygon(
+      t,
+      [
+        [25, 44],
+        [16, 56 + step * 3],
+        [39, 44],
+      ],
+      "#40638d",
+    );
+  } else if (kind === "turtle") {
+    for (const [x, y, sx] of [
+      [14, 50, -1],
+      [50, 50, 1],
+      [18, 38, -1],
+      [46, 38, 1],
+    ])
+      ellipse(t, x + step * sx, y, 6, 3.5, rgb("#7a9a6a"));
     ellipse(t, 32, 26, 6, 6, rgb("#6a8a5a"), { light: 0.3 });
     ellipse(t, 32, 44, 18, 13, rgb("#4a6a42"), { light: 0.45 });
     for (let a = 0; a < 6; a++) ellipse(t, 32 + Math.cos(a) * 9, 44 + Math.sin(a) * 6, 4, 3, rgb("#5e7e4e"));
@@ -276,7 +249,15 @@ function sea(pal, kind, step) {
     plot(t, 34, 25, [16, 12, 10]);
   } else if (kind === "fish") {
     ellipse(t, 30, 30, 13, 6, rgb("#d8e4ea"), { light: 0.5 });
-    polygon(t, [[41, 30], [50, 23 + step], [50, 37 - step]], rgb("#b8c8d0"));
+    polygon(
+      t,
+      [
+        [41, 30],
+        [50, 23 + step],
+        [50, 37 - step],
+      ],
+      rgb("#b8c8d0"),
+    );
     plot(t, 22, 29, [16, 12, 10]);
   } else {
     ellipse(t, 32, 50, 11, 7, rgb("#c8583a"), { light: 0.4 });
@@ -299,6 +280,7 @@ const ANIMALS = {
   streetcat: { paint: beast, h: 0.45, w: 0.45 },
   goat: { paint: beast, h: 0.85, w: 0.85 },
   donkey: { paint: beast, h: 1.45, w: 1.45 },
+  shark: { paint: sea, h: 0.86, w: 1.4 },
   turtle: { paint: sea, h: 0.7, w: 0.8, front: true },
   fish: { paint: sea, h: 0.5, w: 0.5, lift: 0.7 },
   crab: { paint: sea, h: 0.3, w: 0.35, front: true },
@@ -387,7 +369,66 @@ const flame = (pal, t, r, k) => {
   }
   if (k.base === "lamp") {
     ellipse(t, 32, 54, 12, 5, rgb("#b8862e"), { light: 0.6 });
-    polygon(t, [[20, 54], [44, 54], [40, 48], [24, 48]], rgb("#c8963e"));
+    polygon(
+      t,
+      [
+        [20, 54],
+        [44, 54],
+        [40, 48],
+        [24, 48],
+      ],
+      rgb("#c8963e"),
+    );
+  }
+  if (k.base === "pit") {
+    const tick = k.tick ?? 0;
+    for (let i = 0; i < 3; i++) {
+      const x = 20 + i * 11;
+      const a = tick * 0.785 + i * 2;
+      const tip = 27 - (i === 1 ? 10 : 0) + Math.round(5 * Math.sin(a));
+      const bend = Math.round(5 * Math.cos(a));
+      polygon(
+        t,
+        [
+          [x - 9, 51],
+          [x - 8, 41],
+          [x + bend, tip + 7],
+          [x + bend - 2, tip],
+          [x + 7, tip + 13],
+          [x + 10, 46],
+          [x + 6, 52],
+        ],
+        "#ff5827",
+      );
+      polygon(
+        t,
+        [
+          [x - 7, 50],
+          [x - 4, 41],
+          [x + 2 + bend, tip + 8],
+          [x + 3, 40],
+          [x + 8, 46],
+          [x + 4, 52],
+        ],
+        "#ffb42c",
+      );
+      polygon(
+        t,
+        [
+          [x - 5, 51],
+          [x + bend, tip + 19],
+          [x + 6, 51],
+        ],
+        "#fff585",
+      );
+      const y = 8 + ((tick * 5 + i * 7) % 20);
+      rect(t, x + bend, y, 2, 3, "#ffa321");
+    }
+    line(t, 17, 53, 46, 57, 5, "#5c2d29");
+    line(t, 18, 51, 46, 55, 2, "#ad492b");
+    line(t, 18, 57, 47, 50, 5, "#713027");
+    line(t, 18, 56, 45, 49, 2, "#ff7934");
+    return;
   }
   const cy = k.base === "post" ? 24 : k.base === "lamp" ? 42 : 40;
   const size = k.base === "pit" ? 1 : 0.5;
@@ -401,8 +442,9 @@ const plant = (pal, t, r, k) => {
     light = P(pal, "leafLight");
   if (k.shape === "reeds") for (let i = 0; i < 12; i++) line(t, 14 + r() * 36, 64, 10 + r() * 44, 10 + r() * 20, 1.6, mix(leaf, light, r()));
   else if (k.shape === "palm") {
-    line(t, 32, 64, 36, 10, 5, P(pal, "bark"));
-    for (let a = 0; a < 7; a++) line(t, 36, 10, 36 + Math.cos(a * 0.9) * 26, 10 + Math.sin(a * 0.9) * 10 + 6, 3, a % 2 ? leaf : light);
+    palm(t,29,63,45,"#462236","#287054","#85bd47");
+    ellipse(t,34,19,3,4,"#a06d37");
+    ellipse(t,38,18,3,4,"#d49642");
   } else if (k.shape === "tree") {
     rect(t, 28, 30, 8, 34, P(pal, "bark"));
     ellipse(t, 32, 22, 26, 20, leaf, { light: 0.5 });
@@ -608,6 +650,7 @@ const device = (pal, t, r, k) => {
  * map never breaks the world, and the art check names them.
  */
 export const PROPS = {
+  fruit: { h: 0.38, paint: (pal,t) => { for (const x of [17,32,47]) ellipse(t,x,37,10,15,rgb("#c54626"),{light:0.4}); } },
   // vessels
   jar: { paint: vessel("jar"), h: 0.7, w: 0.5 },
   bigpot: { paint: vessel("pot"), h: 0.75, w: 0.9 },
@@ -731,8 +774,9 @@ export function bounds(t) {
 
 /** World size of the whole texture, so the painted figure stands `height` metres tall. */
 function sized(tex, height) {
-  const texH = (height * tex.h) / bounds(tex).height;
-  return { h: texH, w: (texH * tex.w) / tex.h };
+  const box = bounds(tex);
+  const texH = (height * tex.h) / box.height;
+  return { h: texH, w: (texH * tex.w) / tex.h, footInset: (tex.h - 1 - box.bottom) / tex.h };
 }
 
 /** Every person, animal and thing this tale's maps use, painted. */
@@ -741,23 +785,45 @@ export function spriteFor(tale, kind, variant = "") {
   const seed = hash32(`${tale}:${kind}:${variant}`);
   if (PEOPLE[kind]) {
     const look = { ...PEOPLE[kind], ...tintOf(variant) };
-    const idle = humanFrame(pal, look, 0, seed),
-      a = humanFrame(pal, look, 1, seed),
-      b = humanFrame(pal, look, -1, seed);
-    return { tex: idle, frames: [idle, a, idle, b], ...sized(idle, personHeight(look)), emit: 0, lift: 0, person: true, known: true };
+    const pose = (face, i, blink = false) => humanFrame(pal, look, seed, face, i, blink);
+    const idle = pose("front", -1);
+    const frames = Array.from({ length: CYCLE }, (_, i) => pose("front", i));
+    // Lazily paint the other two directions only for people who actually walk.
+    const views = { front: frames };
+    return {
+      tex: idle,
+      frames,
+      blink: pose("front", -1, true),
+      view(face) {
+        return (views[face] ??= Array.from({ length: CYCLE }, (_, i) => pose(face, i)));
+      },
+      ...sized(idle, personHeight(look)),
+      emit: look.sun ? 0.55 : 0,
+      lift: 0,
+      person: true,
+      known: true,
+    };
   }
   if (ANIMALS[kind]) {
     const spec = ANIMALS[kind];
-    const idle = spec.paint(pal, kind, 0),
-      a = spec.paint(pal, kind, 1),
-      b = spec.paint(pal, kind, -1);
-    return { tex: idle, frames: [idle, a, idle, b], ...sized(idle, spec.h), emit: 0, side: !spec.front, lift: spec.lift ?? 0, animal: true, known: true };
+    const idle = spec.paint(pal, kind, 0);
+    const frames = Array.from({ length: CYCLE }, (_, i) => spec.paint(pal, kind, Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)));
+    const peck = ["hen", "rooster"].includes(kind) ? [0.33, 0.7, 1].map((p) => bird(pal, kind, 0, 0, p)) : null;
+    return { tex: idle, frames, peck, ...sized(idle, spec.h), emit: 0, side: !spec.front, lift: spec.lift ?? 0, animal: true, known: true };
   }
   const spec = PROPS[kind] ?? FALLBACK;
   const t = texture(64, 64);
   spec.paint(pal, t, random(seed), { ...spec, ...tintOf(variant) });
   outline(t, P(pal, "ink"), spec.emit ? 0.3 : 0.6);
-  return { tex: t, frames: null, ...sized(t, spec.h), emit: spec.emit ?? 0, lift: spec.lift ?? 0, known: Boolean(PROPS[kind]) };
+  const frames =
+    spec.base === "pit"
+      ? Array.from({ length: CYCLE }, (_, tick) => {
+          const frame = texture(64, 64);
+          spec.paint(pal, frame, random(seed), { ...spec, tick });
+          return frame;
+        })
+      : null;
+  return { tex: t, frames, ...sized(t, spec.h), emit: spec.emit ?? 0, lift: spec.lift ?? 0, known: Boolean(PROPS[kind]) };
 }
 
 /** Map tints (red, gold, indigo, green, kitchen) recolour robes and walls. */
@@ -789,6 +855,8 @@ export { mirror };
 // ── The hero's own hands ──────────────────────────────────────────────────
 /** How each hero's hands look at the bottom of the screen. */
 export const HANDS = {
+  keema: { skin: "skin", sleeve: "earth" },
+  moon: { skin: "skin", sleeve: "cloth3" },
   kweku: { skin: "skin", sleeve: "cloth3" },
   urashima: { skin: "skin", sleeve: "cloth2" },
   donkey: { hoof: "#4a4038", leg: "#8a8478" },
@@ -815,12 +883,4 @@ export function handFor(tale, hero) {
   for (let k = 0; k < 4; k++) ellipse(t, 22 + k * 2, 15 + k * 3.5, 3, 2.4, shade(skin, 0.95 - k * 0.04));
   ellipse(t, 37, 18, 3, 4, shade(skin, 1.08));
   return outline(t, P(pal, "ink"), 0.8);
-}
-
-/** The marker over anything you can look at, take or talk to. */
-export function glintSprite(color = [243, 220, 154]) {
-  const t = texture(16, 16);
-  polygon(t, [[8, 0], [15, 8], [8, 16], [1, 8]], color);
-  polygon(t, [[8, 3], [12, 8], [8, 13], [4, 8]], [255, 250, 230]);
-  return { tex: t, frames: null, h: 0.24, w: 0.24, emit: 1, lift: 0 };
 }
