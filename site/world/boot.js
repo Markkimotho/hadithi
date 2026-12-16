@@ -213,15 +213,17 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     for (const f of w.followers) if (!want.includes(f.kind)) w.phys.world.destroyBody(f.body);
     w.followers = w.followers.filter((f) => want.includes(f.kind));
     const at = w.phys.player.getPosition();
-    for (const kind of want) {
-      if (w.followers.some((f) => f.kind === kind)) continue;
-      // Leave the approaches to interactions clear, even when the initial
-      // camera points along a wall instead of toward the nearest target.
-      const approaches = new Set();
-      for (const { at: goal } of w.layout.spots) {
+    // Keep the approaches to both exits and interactions clear. They
+    // share the destinations used by walkTo, including multi-tile gates.
+    const approaches = new Set();
+    if (want.length > w.followers.length) {
+      for (const { at: goal } of places()) {
         const path = findPath(w.layout, w.phys.tile(), goal, w.grid.blocked);
         for (const cell of path?.slice(1, 4) ?? []) approaches.add(cell.join(","));
       }
+    }
+    for (const kind of want) {
+      if (w.followers.some((f) => f.kind === kind)) continue;
       const choices = [];
       for (let y = -3; y <= 3; y++)
         for (let x = -3; x <= 3; x++) {
@@ -562,8 +564,12 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
           moveY = step.y;
           // Look where you walk, turning no faster than a person turns.
           w.angle = w.motion ? turnToward(w.angle, Math.atan2(step.y, step.x), 7 * dt) : Math.atan2(step.y, step.x);
-          w.stuckTime = step.distance >= w.lastDistance - 0.005 ? w.stuckTime + dt * 1000 : 0;
-          w.lastDistance = step.distance;
+          // Measure net progress. Contact jitter can briefly close the
+          // gap every few frames while leaving the route blocked.
+          if (step.distance < w.lastDistance - 0.02) {
+            w.lastDistance = step.distance;
+            w.stuckTime = 0;
+          } else w.stuckTime += dt * 1000;
           if (w.stuckTime > 700) unstick();
         }
         run = run || w.routeRun;
@@ -672,7 +678,11 @@ export function createWorld({ bridge, root, paused, busy, events, motion, onErro
     // player. Wait at the spawn until there is actual trail to follow.
     w.followers.forEach((f, i) => {
       const goal = w.trail[(i + 1) * 9];
-      if (!goal || Math.hypot(goal.x - head.x, goal.y - head.y) < 0.7) {
+      const dx = f.x - head.x, dy = f.y - head.y;
+      // Yield when the player doubles back and stands between a companion
+      // and its trail point. The body still collides and can be nudged.
+      const acrossPlayer = goal && Math.hypot(dx, dy) < 0.7 && dx * (goal.x - head.x) + dy * (goal.y - head.y) < 0;
+      if (!goal || acrossPlayer || Math.hypot(goal.x - head.x, goal.y - head.y) < 0.7) {
         f.body.setLinearVelocity({ x: 0, y: 0 });
         f.route = null;
         return;

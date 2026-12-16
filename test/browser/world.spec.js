@@ -260,3 +260,17 @@ test("turning at the window keeps companions clear of the player and the song", 
   await perform(page, { id: "song" }, "orchestra");
   await expect(page.locator(".world-stage")).toHaveAttribute("data-scene", "hearth");
 });
+
+test("companions leave the orchard exit clear at the window", async ({ page }) => {
+  const run = walkthroughs.find((w) => w.episode === "orchestra" && w.steps.includes("timed"));
+  const gate = play({ ...run, steps: run.steps.slice(0, run.steps.indexOf("timed")) });
+  await page.addInitScript((data) => localStorage.setItem("hadithi.v1.save.orchestra", JSON.stringify(data)), gate.save());
+  await enter(page, "orchestra", { clear: false });
+  await perform(page, { id: "timed" }, "orchestra");
+  await settle(page);
+  const { position, actors } = await state(page);
+  expect(actors).toHaveLength(3);
+  expect(actors.some((a) => a.x > position.x && Math.abs(a.y - position.y) < 0.55)).toBe(false);
+  await perform(page, { id: "escape" }, "orchestra");
+  await expect(page.locator(".world-stage")).toHaveAttribute("data-scene", "escape");
+});
