@@ -164,9 +164,14 @@ test("the touch stick walks and turns, and a tap on something walks you to it", 
   // Face the tracks and tap them.
   const [x, y] = [12.5, 5.5];
   await page.evaluate(([x, y]) => window.__hadithi.face(x, y), [x, y]);
-  await expect.poll(() => page.evaluate(() => window.__hadithi.screenOf("tracks"))).not.toBeNull();
-  const at = await page.evaluate(() => window.__hadithi.screenOf("tracks"));
   const stage = await page.locator(".world-stage").boundingBox();
+  // screenOf uses the last rendered camera. The frame before the turn
+  // can still project the tracks to a point outside the phone screen.
+  const point = await page.waitForFunction((width) => {
+    const p = window.__hadithi.screenOf("tracks");
+    return p && Math.abs(p.x - width / 2) < width * 0.1 && p;
+  }, stage.width);
+  const at = await point.jsonValue();
   await page.touchscreen.tap(stage.x + at.x, stage.y + at.y);
   await expect.poll(async () => (await save(page)).actions.at(-1)?.id, { timeout: 15000 }).toBe("tracks");
 });
